@@ -1,7 +1,7 @@
 {
   "name": "resiflow",
   "main": "expo-router/entry",
-  "version": "4.6.0",
+  "version": "5.4.0",
   "dependencies": {
     "@expo/metro-runtime": "~57.0.16",
     "@expo/ui": "~57.0.23",
@@ -9,8 +9,10 @@
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~57.0.28",
     "expo-audio": "~57.0.5",
+    "expo-camera": "~57.0.6",
     "expo-constants": "~57.0.21",
     "expo-device": "~57.0.2",
+    "expo-document-picker": "~57.0.3",
     "expo-file-system": "~57.0.7",
     "expo-font": "~57.0.4",
     "expo-glass-effect": "~57.0.4",

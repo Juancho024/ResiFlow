@@ -17,12 +17,25 @@ import { SessionStore, ResiAlert, UserSession } from '../(auth)/login';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import * as ImagePicker from 'expo-image-picker';
 
-const API_BASE = 'https://www.jrtechnology.duckdns.org/systemmanager/api';
+const MEDIA_BASE = 'https://www.jrtechnology.duckdns.org';
+const API_BASE = `${MEDIA_BASE}/systemmanager/api`;
 
 const aBase64Puro = (uri: string | null): string | null => {
     if (!uri) return null;
     const partes = uri.split(',');
     return partes.length > 1 ? partes[1] : uri;
+};
+
+const resolverUrlImagen = (ruta: string | null | undefined): string | null => {
+    if (!ruta || !ruta.trim()) return null;
+    const limpia = ruta.trim();
+    if (limpia.startsWith('http://') || limpia.startsWith('https://') || limpia.startsWith('data:image')) {
+        return limpia;
+    }
+    if (limpia.startsWith('/')) {
+        return `${MEDIA_BASE}${limpia}`;
+    }
+    return `data:image/jpeg;base64,${limpia}`;
 };
 
 const normalizarTexto = (txt: string | undefined | null): string =>
@@ -48,20 +61,39 @@ interface FacturaGasItem {
     estado: string;
 }
 
+interface MiCargoItem {
+    idCargoUnidad: number;
+    idCargo: number;
+    idPropietario: number;
+    apto: string;
+    titulo: string;
+    descripcion?: string;
+    categoria: string;
+    responsablePago: string;
+    fechaLimite?: string;
+    soporteUrl?: string | null;
+    montoAsignado: number;
+    montoPagado: number;
+    montoPendiente: number;
+    estado: 'PENDIENTE' | 'EN_REVISION' | 'PAGADO' | 'EXONERADO';
+}
+
 export default function PropietarioDashboard() {
     const router = useRouter();
     const [session, setSession] = useState<UserSession | null>(() => SessionStore.getSession());
     const idResidencial = session?.idResidencial || 1;
+    const esInquilino = session?.rol === 'INQUILINO';
     const miAptoSesion = session?.unidad?.replace('Apto. ', '').trim() || 'A-1';
 
     const { colors, darkMode } = useAppTheme();
     const tealAccent = darkMode ? '#2DD4BF' : '#0F766E';
+    const purpleAccent = darkMode ? '#A78BFA' : '#7C3AED';
 
     const [cargando, setCargando] = useState(true);
     const [enviandoPago, setEnviandoPago] = useState(false);
     const [idPropietarioBD, setIdPropietarioBD] = useState<number | null>(null);
     const [miAptoReal, setMiAptoReal] = useState<string>(miAptoSesion);
-    const [nombrePropietarioReal, setNombrePropietarioReal] = useState<string>(session?.nombre || 'Propietario');
+    const [nombrePropietarioReal, setNombrePropietarioReal] = useState<string>(session?.nombre || 'Residente');
     const [recibidoMant, setRecibidoMant] = useState(0);
     const [balanceMant, setBalanceMant] = useState(0);
     const [cuotaReferenciaMes, setCuotaReferenciaMes] = useState(858);
@@ -74,8 +106,16 @@ export default function PropietarioDashboard() {
     const [ultimaLecturaGas, setUltimaLecturaGas] = useState<FacturaGasItem | null>(null);
     const [pagosEnRevisionGas, setPagosEnRevisionGas] = useState<number>(0);
 
+    // Cargos Extraordinarios / Servicios y Reparaciones
+    const [misCargos, setMisCargos] = useState<MiCargoItem[]>([]);
+    const [soporteVisor, setSoporteVisor] = useState<{ titulo: string; url: string } | null>(null);
+
+    // Modal de Pago
     const [modalVisible, setModalVisible] = useState(false);
-    const [cuentaSeleccionada, setCuentaSeleccionada] = useState<'MANTENIMIENTO' | 'GAS' | 'EXTRA'>('MANTENIMIENTO');
+    const [cuentaSeleccionada, setCuentaSeleccionada] = useState<'MANTENIMIENTO' | 'GAS' | 'EXTRA'>(
+        esInquilino ? 'EXTRA' : 'MANTENIMIENTO'
+    );
+    const [cargoUnidadSeleccionado, setCargoUnidadSeleccionado] = useState<MiCargoItem | null>(null);
     const [metodoPago, setMetodoPago] = useState<'TRANSFERENCIA' | 'EFECTIVO'>('TRANSFERENCIA');
     const [montoPago, setMontoPago] = useState('');
     const [confirmacionNo, setConfirmacionNo] = useState('');
@@ -92,19 +132,38 @@ export default function PropietarioDashboard() {
 
     const cargarEstadoCompletoUnidad = async () => {
         setCargando(true);
+        const headers = SessionStore.getAuthHeaders();
+        const current = SessionStore.getSession();
+        const soyInquilino = current?.rol === 'INQUILINO';
+
         try {
-            const [resProps, resFin, resGas, resPagos] = await Promise.all([
-                fetch(`${API_BASE}/propietarios?idResidencial=${idResidencial}`).catch(() => null),
-                fetch(`${API_BASE}/registro-financiero?idResidencial=${idResidencial}`).catch(() => null),
-                fetch(`${API_BASE}/registro-gas?idResidencial=${idResidencial}`).catch(() => null),
-                fetch(`${API_BASE}/pagos?idResidencial=${idResidencial}`).catch(() => null),
+            const [resProps, resFin, resGas, resPagos, resCargos] = await Promise.all([
+                soyInquilino
+                    ? Promise.resolve(null)
+                    : fetch(`${API_BASE}/propietarios?idResidencial=${idResidencial}`, { headers }).catch(() => null),
+                soyInquilino
+                    ? Promise.resolve(null)
+                    : fetch(`${API_BASE}/registro-financiero?idResidencial=${idResidencial}`, { headers }).catch(() => null),
+                fetch(`${API_BASE}/registro-gas?idResidencial=${idResidencial}`, { headers }).catch(() => null),
+                fetch(`${API_BASE}/pagos?idResidencial=${idResidencial}`, { headers }).catch(() => null),
+                fetch(`${API_BASE}/cargos-extraordinarios/mis-cargos`, { headers }).catch(() => null),
             ]);
+
+            if (
+                (resProps && SessionStore.handleUnauthorized(resProps.status, router)) ||
+                (resFin && SessionStore.handleUnauthorized(resFin.status, router)) ||
+                (resGas && SessionStore.handleUnauthorized(resGas.status, router)) ||
+                (resPagos && SessionStore.handleUnauthorized(resPagos.status, router)) ||
+                (resCargos && SessionStore.handleUnauthorized(resCargos.status, router))
+            ) {
+                return;
+            }
 
             let aptoBusqueda = miAptoSesion;
             let propIdEncontrado: number | null = null;
             let balanceActualNum = 0;
 
-            if (resProps?.ok) {
+            if (!soyInquilino && resProps?.ok) {
                 const dataProps = await resProps.json();
                 const aptoBuscadoNorm = normalizarTexto(miAptoSesion);
                 const nombreBuscado = String(session?.nombre || '').trim().toLowerCase();
@@ -136,12 +195,14 @@ export default function PropietarioDashboard() {
                 }
             }
 
-            if (resFin?.ok) {
+            if (!soyInquilino && resFin?.ok) {
                 const dataFin = await resFin.json();
-                const registrosOrdenados = dataFin.slice().reverse();
+                const registrosPublicados = dataFin
+                    .filter((r: any) => String(r.estado || 'PUBLICADO').toUpperCase() !== 'BORRADOR')
+                    .sort((a: any, b: any) => b.id - a.id);
 
-                if (registrosOrdenados.length > 0) {
-                    const ultimo = registrosOrdenados[0];
+                if (registrosPublicados.length > 0) {
+                    const ultimo = registrosPublicados[0];
                     const cuotaUltima = parseFloat(ultimo.montoPagar ?? ultimo.cuotaMensual ?? 858) || 858;
                     setCuotaReferenciaMes(cuotaUltima);
                     setUltimoMesRegistrado((ultimo.mesCuota || ultimo.mesAnio || 'Mes actual').toUpperCase());
@@ -150,7 +211,7 @@ export default function PropietarioDashboard() {
                         let deudaRestante = Math.abs(balanceActualNum);
                         const listaDeuda: MesAdeudadoItem[] = [];
 
-                        for (const reg of registrosOrdenados) {
+                        for (const reg of registrosPublicados) {
                             if (deudaRestante <= 0.01) break;
                             const valorMes = parseFloat(reg.montoPagar ?? reg.cuotaMensual ?? cuotaUltima) || cuotaUltima;
                             const montoDeEsteMes = Math.min(deudaRestante, valorMes);
@@ -193,20 +254,24 @@ export default function PropietarioDashboard() {
                 }
             }
 
-            if (resPagos?.ok && propIdEncontrado) {
+            if (resPagos?.ok) {
                 const allPagos = await resPagos.json();
-                const listaPagosMios = allPagos.filter((p: any) => Number(p.idPropietario) === Number(propIdEncontrado));
+                const listaPagosMios = propIdEncontrado
+                    ? allPagos.filter((p: any) => Number(p.idPropietario) === Number(propIdEncontrado))
+                    : allPagos;
 
                 const pendMant = listaPagosMios.filter(
                     (p: any) =>
                         p.estado === 'PENDIENTE_VALIDACION' &&
+                        String(p.tipoCuenta || 'MANTENIMIENTO').toUpperCase() === 'MANTENIMIENTO' &&
                         !String(p.concepto || '').toLowerCase().includes('gas')
                 ).length;
 
                 const pendGas = listaPagosMios.filter(
                     (p: any) =>
                         p.estado === 'PENDIENTE_VALIDACION' &&
-                        String(p.concepto || '').toLowerCase().includes('gas')
+                        (String(p.tipoCuenta || '').toUpperCase() === 'GAS' ||
+                            String(p.concepto || '').toLowerCase().includes('gas'))
                 ).length;
 
                 setPagosEnRevisionMant(pendMant);
@@ -247,6 +312,11 @@ export default function PropietarioDashboard() {
                     setFacturasGasPendientes([]);
                 }
             }
+
+            if (resCargos?.ok) {
+                const dataCargos = await resCargos.json();
+                setMisCargos(Array.isArray(dataCargos) ? dataCargos : []);
+            }
         } catch (error) {
             console.error('Error cargando estado de unidad:', error);
         } finally {
@@ -256,13 +326,19 @@ export default function PropietarioDashboard() {
 
     const deudaTotalMant = balanceMant < 0 ? Math.abs(balanceMant) : 0;
     const deudaTotalGas = facturasGasPendientes.reduce((acc, f) => acc + f.totalPagar, 0);
+    const cargosPendientes = misCargos.filter((c) => c.estado !== 'PAGADO' && c.estado !== 'EXONERADO');
+    const deudaTotalCargos = cargosPendientes.reduce((acc, c) => acc + Number(c.montoPendiente || 0), 0);
 
     const abrirModalPago = (
         tipo: 'MANTENIMIENTO' | 'GAS' | 'EXTRA',
         montoSugerido?: number,
-        conceptoSugerido?: string
+        conceptoSugerido?: string,
+        cargoItem?: MiCargoItem
     ) => {
+        if (esInquilino && tipo === 'MANTENIMIENTO') return;
+
         setCuentaSeleccionada(tipo);
+        setCargoUnidadSeleccionado(cargoItem || null);
         setImagenVoucherUri(null);
         setConfirmacionNo('');
 
@@ -288,8 +364,13 @@ export default function PropietarioDashboard() {
                 `Pago Consumo Gas GLP (${facturasGasPendientes.map((f) => f.fecha).join(', ') || 'Medidor'}) - Apto ${miAptoReal}`
             );
         } else {
-            setMontoPago('');
-            setEtiquetaVoucher(`Cuota Extraordinaria - Apto ${miAptoReal}`);
+            const montoExtra = cargoItem ? Number(cargoItem.montoPendiente || cargoItem.montoAsignado) : (montoSugerido || 0);
+            setMontoPago(montoExtra > 0 ? montoExtra.toFixed(2) : '');
+            setEtiquetaVoucher(
+                cargoItem
+                    ? `Pago ${cargoItem.titulo} - Apto ${miAptoReal}`
+                    : conceptoSugerido || `Servicio / Reparación Extraordinaria - Apto ${miAptoReal}`
+            );
         }
 
         setModalVisible(true);
@@ -310,7 +391,6 @@ export default function PropietarioDashboard() {
             };
             input.click();
         } else {
-            // VERSIÓN MÓVIL NATIVA
             const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
             if (!permissionResult.granted) {
                 ResiAlert.warning('Permiso Requerido', 'Necesitamos acceso a tu galería para subir la captura del voucher.');
@@ -318,7 +398,7 @@ export default function PropietarioDashboard() {
             }
 
             const result = await ImagePicker.launchImageLibraryAsync({
-                mediaTypes: ImagePicker.MediaTypeOptions.Images,
+                mediaTypes: ['images'],
                 allowsEditing: true,
                 quality: 0.7,
                 base64: true,
@@ -340,7 +420,9 @@ export default function PropietarioDashboard() {
             );
             return;
         }
-        if (!idPropietarioBD) {
+
+        const idPropTarget = cargoUnidadSeleccionado?.idPropietario ?? idPropietarioBD;
+        if (!esInquilino && !idPropTarget) {
             ResiAlert.error(
                 'Unidad No Vinculada',
                 'No se encontró el registro de tu unidad en la base de datos del residencial.'
@@ -355,11 +437,20 @@ export default function PropietarioDashboard() {
                 ? `Pago Consumo Gas GLP - ${etiquetaVoucher}`
                 : etiquetaVoucher;
 
+        const tipoCuentaFinal =
+            cuentaSeleccionada === 'EXTRA'
+                ? 'EXTRAORDINARIO'
+                : cuentaSeleccionada === 'GAS'
+                    ? 'GAS'
+                    : 'MANTENIMIENTO';
+
         const payload = {
             idResidencial,
-            idPropietario: idPropietarioBD,
+            idPropietario: idPropTarget,
             monto: montoNum,
             metodoPago,
+            tipoCuenta: tipoCuentaFinal,
+            idCargoUnidad: cargoUnidadSeleccionado?.idCargoUnidad ?? null,
             concepto: prefijoConcepto + (confirmacionNo.trim() ? ` (Ref: ${confirmacionNo.trim()})` : ''),
             comprobanteImg: aBase64Puro(imagenVoucherUri),
             estado: 'PENDIENTE_VALIDACION',
@@ -369,21 +460,24 @@ export default function PropietarioDashboard() {
         try {
             const res = await fetch(`${API_BASE}/pagos`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: SessionStore.getAuthHeaders(true),
                 body: JSON.stringify(payload),
             });
+
+            if (SessionStore.handleUnauthorized(res.status, router)) return;
 
             if (res.ok) {
                 setModalVisible(false);
                 await cargarEstadoCompletoUnidad();
                 ResiAlert.success(
                     'Comprobante Enviado',
-                    '¡Tu comprobante fue enviado al administrador! Se aplicará automáticamente a tu estado de cuenta tan pronto sea validado.'
+                    '¡Tu comprobante fue enviado al administrador! Se aplicará automáticamente tan pronto sea validado.'
                 );
             } else {
+                const errData = await res.json().catch(() => null);
                 ResiAlert.error(
                     'No se pudo registrar',
-                    'Hubo un inconveniente al guardar el pago en el servidor. Inténtalo de nuevo.'
+                    errData?.message || 'Hubo un inconveniente al guardar el pago en el servidor. Inténtalo de nuevo.'
                 );
             }
         } catch (error) {
@@ -399,6 +493,7 @@ export default function PropietarioDashboard() {
 
     const tieneDeudaMant = balanceMant < 0;
     const tieneDeudaGas = deudaTotalGas > 0;
+    const tieneDeudaCargos = deudaTotalCargos > 0;
 
     if (cargando) {
         return (
@@ -413,197 +508,345 @@ export default function PropietarioDashboard() {
 
     return (
         <ScrollView style={[styles.container, { backgroundColor: colors.bg }]} contentContainerStyle={styles.content}>
-            {/* CUENTA 1: MANTENIMIENTO DEL RESIDENCIAL */}
-            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            {/* BANNER EXCLUSIVO PARA INQUILINO (NO MUESTRA FINANZAS PRIVADAS DEL PROPIETARIO) */}
+            {esInquilino ? (
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.primary }]}>
+                    <Text style={[styles.tagBlue, { color: colors.primary }]}>
+                        PORTAL DE INQUILINO • APTO {miAptoReal}
+                    </Text>
+                    <Text style={[styles.cardTitle, { color: colors.text }]}>
+                        Hola, {session?.nombre}
+                    </Text>
+                    <Text style={{ fontSize: 13, color: colors.subText, marginTop: 4 }}>
+                        Desde aquí puedes consultar tu consumo de Gas GLP, pagar servicios o reparaciones asignadas, reservar áreas comunes y reportar averías.
+                    </Text>
+                    <TouchableOpacity
+                        style={[styles.secondaryDarkBtn, { backgroundColor: colors.primary, marginTop: 14 }]}
+                        onPress={() => router.push('/(propietario)/mis-pagos')}
+                    >
+                        <Feather name="file-text" size={16} color="#FFFFFF" />
+                        <Text style={styles.secondaryDarkBtnText}>Ver Mis Comprobantes Reportados</Text>
+                    </TouchableOpacity>
+                </View>
+            ) : (
+                /* CUENTA 1: MANTENIMIENTO DEL RESIDENCIAL (SOLO PROPIETARIO) */
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                    <View style={styles.headerRow}>
+                        <View>
+                            <Text style={[styles.tagBlue, { color: colors.primary }]}>
+                                CUENTA 1 • MANTENIMIENTO DEL RESIDENCIAL
+                            </Text>
+                            <Text style={[styles.cardTitle, { color: colors.text }]}>
+                                Apto {miAptoReal} • Propietario: {nombrePropietarioReal}
+                            </Text>
+                        </View>
+                        <View
+                            style={[
+                                styles.statusBadgeGreen,
+                                { backgroundColor: colors.successBg },
+                                tieneDeudaMant && { backgroundColor: colors.dangerBg },
+                            ]}
+                        >
+                            <Text
+                                style={[
+                                    styles.statusBadgeText,
+                                    { color: colors.success },
+                                    tieneDeudaMant && { color: colors.danger },
+                                ]}
+                            >
+                                {tieneDeudaMant
+                                    ? `▲ DEBE ${mesesAdeudados.length} ${mesesAdeudados.length === 1 ? 'MES' : 'MESES'}`
+                                    : '● AL DÍA (SOLVENTE)'}
+                            </Text>
+                        </View>
+                    </View>
+
+                    <View style={styles.metricsRow}>
+                        <View style={[styles.metricBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                            <Text style={[styles.metricLabel, { color: colors.subText }]}>Total Abonado a la Fecha</Text>
+                            <Text style={[styles.metricVal, { color: colors.text }]}>
+                                RD$ {recibidoMant.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                            </Text>
+                            <Text style={[styles.metricSub, { color: colors.subText }]}>Histórico de pagos aprobados</Text>
+                        </View>
+
+                        <View
+                            style={[
+                                styles.metricBox,
+                                tieneDeudaMant
+                                    ? { backgroundColor: colors.dangerBg, borderColor: colors.danger }
+                                    : { backgroundColor: colors.successBg, borderColor: colors.success },
+                            ]}
+                        >
+                            <Text
+                                style={[
+                                    styles.metricLabel,
+                                    tieneDeudaMant ? { color: colors.danger } : { color: colors.success },
+                                ]}
+                            >
+                                {tieneDeudaMant ? 'Total Pendiente a Pagar' : 'Balance Actual'}
+                            </Text>
+                            <Text
+                                style={[
+                                    styles.metricVal,
+                                    tieneDeudaMant ? { color: colors.danger } : { color: colors.success },
+                                ]}
+                            >
+                                {tieneDeudaMant
+                                    ? `RD$ ${deudaTotalMant.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+                                    : `RD$ +${balanceMant.toLocaleString('en-US', { minimumFractionDigits: 2 })}`}
+                            </Text>
+                            <Text
+                                style={[
+                                    styles.metricSub,
+                                    tieneDeudaMant ? { color: colors.danger } : { color: colors.success },
+                                ]}
+                            >
+                                {tieneDeudaMant
+                                    ? `Acumulado de ${mesesAdeudados.length} ${mesesAdeudados.length === 1 ? 'periodo' : 'periodos'}`
+                                    : `No debes ningún mes (Último: ${ultimoMesRegistrado})`}
+                            </Text>
+                        </View>
+                    </View>
+
+                    {tieneDeudaMant ? (
+                        <View
+                            style={[
+                                styles.debtBreakdownBox,
+                                { backgroundColor: darkMode ? '#450a0a' : '#FFF5F5', borderColor: colors.danger },
+                            ]}
+                        >
+                            <View style={styles.debtHeaderRow}>
+                                <Feather name="alert-circle" size={16} color={colors.danger} />
+                                <Text style={[styles.debtHeaderTitle, { color: colors.danger }]}>
+                                    Desglose de Meses Pendientes de Pago ({mesesAdeudados.length}):
+                                </Text>
+                            </View>
+
+                            {mesesAdeudados.map((m) => (
+                                <View
+                                    key={`${m.id}-${m.mesAnio}`}
+                                    style={[
+                                        styles.debtMonthRow,
+                                        { backgroundColor: colors.card, borderColor: colors.dangerBg },
+                                    ]}
+                                >
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={[styles.debtMonthName, { color: colors.text }]}>
+                                            Mes: {m.mesAnio}
+                                        </Text>
+                                        <Text style={[styles.debtMonthDesc, { color: colors.subText }]}>
+                                            {m.descripcion}
+                                        </Text>
+                                    </View>
+                                    <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                                        <Text style={[styles.debtMonthAmount, { color: colors.danger }]}>
+                                            RD$ {m.montoPendienteDeEsteMes.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                                        </Text>
+                                        <TouchableOpacity
+                                            style={[styles.paySingleMonthBtn, { backgroundColor: colors.dangerBg }]}
+                                            onPress={() =>
+                                                abrirModalPago(
+                                                    'MANTENIMIENTO',
+                                                    m.montoPendienteDeEsteMes,
+                                                    `Pago Mantenimiento ${m.mesAnio} - Apto ${miAptoReal}`
+                                                )
+                                            }
+                                        >
+                                            <Text style={[styles.paySingleMonthTxt, { color: colors.danger }]}>
+                                                Pagar este mes
+                                            </Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                </View>
+                            ))}
+                        </View>
+                    ) : (
+                        <View
+                            style={[
+                                styles.upToDateBox,
+                                { backgroundColor: colors.successBg, borderColor: colors.success },
+                            ]}
+                        >
+                            <Feather name="check-circle" size={18} color={colors.success} />
+                            <View style={{ flex: 1 }}>
+                                <Text style={[styles.upToDateTitle, { color: colors.success }]}>
+                                    ¡Estás 100% al día con el mantenimiento del residencial!
+                                </Text>
+                                <Text style={[styles.upToDateSub, { color: colors.success }]}>
+                                    No tienes meses pendientes. Tu total histórico abonado es de RD${' '}
+                                    {recibidoMant.toLocaleString('en-US', { minimumFractionDigits: 2 })}.
+                                </Text>
+                            </View>
+                        </View>
+                    )}
+
+                    {pagosEnRevisionMant > 0 && (
+                        <View style={[styles.pendingReviewBanner, { backgroundColor: colors.warningBg }]}>
+                            <Feather name="clock" size={15} color={colors.warning} />
+                            <Text style={[styles.pendingReviewText, { color: colors.warning }]}>
+                                Tienes {pagosEnRevisionMant} comprobante(s) de mantenimiento en revisión por el administrador.
+                            </Text>
+                        </View>
+                    )}
+
+                    <View style={styles.buttonsRow}>
+                        <TouchableOpacity
+                            style={[styles.payPrimaryBtn, { backgroundColor: colors.primary }]}
+                            onPress={() => abrirModalPago('MANTENIMIENTO')}
+                        >
+                            <Feather name="credit-card" size={18} color="#FFFFFF" />
+                            <Text style={styles.payPrimaryBtnText}>
+                                {tieneDeudaMant
+                                    ? `Pagar Total Adeudado (RD$ ${deudaTotalMant.toLocaleString()})`
+                                    : 'Reportar Pago / Abono por Adelantado'}
+                            </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            style={[
+                                styles.secondaryDarkBtn,
+                                {
+                                    backgroundColor: darkMode ? colors.inputBg : '#2D3E4E',
+                                    borderColor: colors.border,
+                                    borderWidth: darkMode ? 1 : 0,
+                                },
+                            ]}
+                            onPress={() => router.push('/(propietario)/mis-pagos')}
+                        >
+                            <Feather name="file-text" size={17} color="#FFFFFF" />
+                            <Text style={styles.secondaryDarkBtnText}>Ver Mis Recibos y PDF</Text>
+                        </TouchableOpacity>
+                    </View>
+                </View>
+            )}
+
+            {/* SECCIÓN NUEVA: SERVICIOS Y REPARACIONES EXTRAORDINARIAS */}
+            <View style={[styles.card, { backgroundColor: colors.card, borderColor: purpleAccent }]}>
                 <View style={styles.headerRow}>
-                    <View>
-                        <Text style={[styles.tagBlue, { color: colors.primary }]}>
-                            CUENTA 1 • MANTENIMIENTO DEL RESIDENCIAL
+                    <View style={{ flex: 1 }}>
+                        <Text style={[styles.tagBlue, { color: purpleAccent }]}>
+                            SERVICIOS Y REPARACIONES EXTRAORDINARIAS
                         </Text>
                         <Text style={[styles.cardTitle, { color: colors.text }]}>
-                            Apto {miAptoReal} • Propietario: {nombrePropietarioReal}
+                            Cargos Especiales - Apto {miAptoReal}
                         </Text>
                     </View>
                     <View
                         style={[
                             styles.statusBadgeGreen,
-                            { backgroundColor: colors.successBg },
-                            tieneDeudaMant && { backgroundColor: colors.dangerBg },
+                            { backgroundColor: tieneDeudaCargos ? colors.dangerBg : colors.successBg },
                         ]}
                     >
                         <Text
                             style={[
                                 styles.statusBadgeText,
-                                { color: colors.success },
-                                tieneDeudaMant && { color: colors.danger },
+                                { color: tieneDeudaCargos ? colors.danger : colors.success },
                             ]}
                         >
-                            {tieneDeudaMant
-                                ? `▲ DEBE ${mesesAdeudados.length} ${mesesAdeudados.length === 1 ? 'MES' : 'MESES'}`
-                                : '● AL DÍA (SOLVENTE)'}
+                            {tieneDeudaCargos
+                                ? `▲ PENDIENTE RD$ ${deudaTotalCargos.toLocaleString()}`
+                                : '● SIN CARGOS PENDIENTES'}
                         </Text>
                     </View>
                 </View>
 
-                {/* MÉTRICAS PRINCIPALES */}
-                <View style={styles.metricsRow}>
-                    <View style={[styles.metricBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
-                        <Text style={[styles.metricLabel, { color: colors.subText }]}>Total Abonado a la Fecha</Text>
-                        <Text style={[styles.metricVal, { color: colors.text }]}>
-                            RD$ {recibidoMant.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                        </Text>
-                        <Text style={[styles.metricSub, { color: colors.subText }]}>Histórico de pagos aprobados</Text>
-                    </View>
-
-                    <View
-                        style={[
-                            styles.metricBox,
-                            tieneDeudaMant
-                                ? { backgroundColor: colors.dangerBg, borderColor: colors.danger }
-                                : { backgroundColor: colors.successBg, borderColor: colors.success },
-                        ]}
-                    >
-                        <Text
-                            style={[
-                                styles.metricLabel,
-                                tieneDeudaMant ? { color: colors.danger } : { color: colors.success },
-                            ]}
-                        >
-                            {tieneDeudaMant ? 'Total Pendiente a Pagar' : 'Balance Actual'}
-                        </Text>
-                        <Text
-                            style={[
-                                styles.metricVal,
-                                tieneDeudaMant ? { color: colors.danger } : { color: colors.success },
-                            ]}
-                        >
-                            {tieneDeudaMant
-                                ? `RD$ ${deudaTotalMant.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
-                                : `RD$ +${balanceMant.toLocaleString('en-US', { minimumFractionDigits: 2 })}`}
-                        </Text>
-                        <Text
-                            style={[
-                                styles.metricSub,
-                                tieneDeudaMant ? { color: colors.danger } : { color: colors.success },
-                            ]}
-                        >
-                            {tieneDeudaMant
-                                ? `Acumulado de ${mesesAdeudados.length} ${mesesAdeudados.length === 1 ? 'periodo' : 'periodos'}`
-                                : `No debes ningún mes (Último: ${ultimoMesRegistrado})`}
-                        </Text>
-                    </View>
-                </View>
-
-                {/* DESGLOSE INTELIGENTE DE MESES ADEUDADOS O ESTADO SOLVENTE */}
-                {tieneDeudaMant ? (
-                    <View
-                        style={[
-                            styles.debtBreakdownBox,
-                            { backgroundColor: darkMode ? '#450a0a' : '#FFF5F5', borderColor: colors.danger },
-                        ]}
-                    >
-                        <View style={styles.debtHeaderRow}>
-                            <Feather name="alert-circle" size={16} color={colors.danger} />
-                            <Text style={[styles.debtHeaderTitle, { color: colors.danger }]}>
-                                Desglose de Meses Pendientes de Pago ({mesesAdeudados.length}):
-                            </Text>
-                        </View>
-
-                        {mesesAdeudados.map((m) => (
-                            <View
-                                key={`${m.id}-${m.mesAnio}`}
-                                style={[
-                                    styles.debtMonthRow,
-                                    { backgroundColor: colors.card, borderColor: colors.dangerBg },
-                                ]}
-                            >
-                                <View style={{ flex: 1 }}>
-                                    <Text style={[styles.debtMonthName, { color: colors.text }]}>
-                                        Mes: {m.mesAnio}
-                                    </Text>
-                                    <Text style={[styles.debtMonthDesc, { color: colors.subText }]}>
-                                        {m.descripcion}
-                                    </Text>
-                                </View>
-                                <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                                    <Text style={[styles.debtMonthAmount, { color: colors.danger }]}>
-                                        RD$ {m.montoPendienteDeEsteMes.toLocaleString('en-US', { minimumFractionDigits: 2 })}
-                                    </Text>
-                                    <TouchableOpacity
-                                        style={[styles.paySingleMonthBtn, { backgroundColor: colors.dangerBg }]}
-                                        onPress={() =>
-                                            abrirModalPago(
-                                                'MANTENIMIENTO',
-                                                m.montoPendienteDeEsteMes,
-                                                `Pago Mantenimiento ${m.mesAnio} - Apto ${miAptoReal}`
-                                            )
-                                        }
-                                    >
-                                        <Text style={[styles.paySingleMonthTxt, { color: colors.danger }]}>
-                                            Pagar este mes
-                                        </Text>
-                                    </TouchableOpacity>
-                                </View>
-                            </View>
-                        ))}
-                    </View>
-                ) : (
+                {misCargos.length === 0 ? (
                     <View
                         style={[
                             styles.upToDateBox,
-                            { backgroundColor: colors.successBg, borderColor: colors.success },
+                            { backgroundColor: colors.inputBg, borderColor: colors.border, marginBottom: 0 },
                         ]}
                     >
-                        <Feather name="check-circle" size={18} color={colors.success} />
+                        <Feather name="tool" size={18} color={purpleAccent} />
                         <View style={{ flex: 1 }}>
-                            <Text style={[styles.upToDateTitle, { color: colors.success }]}>
-                                ¡Estás 100% al día con el mantenimiento del residencial!
+                            <Text style={[styles.upToDateTitle, { color: colors.text }]}>
+                                No hay reparaciones ni servicios especiales asignados
                             </Text>
-                            <Text style={[styles.upToDateSub, { color: colors.success }]}>
-                                No tienes meses pendientes. Tu total histórico abonado es de RD${' '}
-                                {recibidoMant.toLocaleString('en-US', { minimumFractionDigits: 2 })}.
+                            <Text style={[styles.upToDateSub, { color: colors.subText }]}>
+                                Cuando la administración emita un cargo externo (reparación de motor, portón, pintura, etc.), aparecerá aquí para pagarlo al instante.
                             </Text>
                         </View>
                     </View>
-                )}
+                ) : (
+                    <View style={{ gap: 10 }}>
+                        {misCargos.map((cargo) => {
+                            const pagado = cargo.estado === 'PAGADO' || cargo.estado === 'EXONERADO';
+                            const enRevision = cargo.estado === 'EN_REVISION';
+                            const urlSoporte = resolverUrlImagen(cargo.soporteUrl);
 
-                {pagosEnRevisionMant > 0 && (
-                    <View style={[styles.pendingReviewBanner, { backgroundColor: colors.warningBg }]}>
-                        <Feather name="clock" size={15} color={colors.warning} />
-                        <Text style={[styles.pendingReviewText, { color: colors.warning }]}>
-                            Tienes {pagosEnRevisionMant} comprobante(s) de mantenimiento en revisión por el administrador.
-                        </Text>
+                            return (
+                                <View
+                                    key={cargo.idCargoUnidad}
+                                    style={[
+                                        styles.cargoItemCard,
+                                        {
+                                            backgroundColor: colors.inputBg,
+                                            borderColor: pagado ? colors.success : enRevision ? colors.warning : purpleAccent,
+                                        },
+                                    ]}
+                                >
+                                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                                        <View style={{ flex: 1 }}>
+                                            <Text style={{ fontSize: 10, fontWeight: '800', color: purpleAccent }}>
+                                                {cargo.categoria}{cargo.fechaLimite ? ` • Vence: ${cargo.fechaLimite}` : ''}
+                                            </Text>
+                                            <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text, marginTop: 2 }}>
+                                                {cargo.titulo}
+                                            </Text>
+                                            {cargo.descripcion ? (
+                                                <Text style={{ fontSize: 12, color: colors.subText, marginTop: 2 }}>
+                                                    {cargo.descripcion}
+                                                </Text>
+                                            ) : null}
+                                        </View>
+                                        <View style={{ alignItems: 'flex-end' }}>
+                                            <Text style={{ fontSize: 16, fontWeight: '900', color: pagado ? colors.success : colors.text }}>
+                                                RD$ {Number(pagado ? cargo.montoAsignado : cargo.montoPendiente).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                                            </Text>
+                                            <Text
+                                                style={{
+                                                    fontSize: 10,
+                                                    fontWeight: '800',
+                                                    marginTop: 2,
+                                                    color: pagado ? colors.success : enRevision ? colors.warning : colors.danger,
+                                                }}
+                                            >
+                                                {cargo.estado.replace('_', ' ')}
+                                            </Text>
+                                        </View>
+                                    </View>
+
+                                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+                                        {!pagado && (
+                                            <TouchableOpacity
+                                                style={[styles.cargoPayBtn, { backgroundColor: purpleAccent }]}
+                                                onPress={() => abrirModalPago('EXTRA', Number(cargo.montoPendiente), undefined, cargo)}
+                                            >
+                                                <Feather name="upload" size={14} color="#FFFFFF" />
+                                                <Text style={styles.cargoPayBtnTxt}>
+                                                    {enRevision ? 'Enviar Nuevo Comprobante' : 'Pagar Servicio / Subir Voucher'}
+                                                </Text>
+                                            </TouchableOpacity>
+                                        )}
+
+                                        {urlSoporte && (
+                                            <TouchableOpacity
+                                                style={[styles.cargoSupportBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
+                                                onPress={() => setSoporteVisor({ titulo: cargo.titulo, url: urlSoporte })}
+                                            >
+                                                <Feather name="image" size={14} color={colors.primary} />
+                                                <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary }}>
+                                                    Ver Cotización
+                                                </Text>
+                                            </TouchableOpacity>
+                                        )}
+                                    </View>
+                                </View>
+                            );
+                        })}
                     </View>
                 )}
-
-                <View style={styles.buttonsRow}>
-                    <TouchableOpacity
-                        style={[styles.payPrimaryBtn, { backgroundColor: colors.primary }]}
-                        onPress={() => abrirModalPago('MANTENIMIENTO')}
-                    >
-                        <Feather name="credit-card" size={18} color="#FFFFFF" />
-                        <Text style={styles.payPrimaryBtnText}>
-                            {tieneDeudaMant
-                                ? `Pagar Total Adeudado (RD$ ${deudaTotalMant.toLocaleString()})`
-                                : 'Reportar Pago / Abono por Adelantado'}
-                        </Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                        style={[
-                            styles.secondaryDarkBtn,
-                            {
-                                backgroundColor: darkMode ? colors.inputBg : '#2D3E4E',
-                                borderColor: colors.border,
-                                borderWidth: darkMode ? 1 : 0,
-                            },
-                        ]}
-                        onPress={() => router.push('/(propietario)/mis-pagos')}
-                    >
-                        <Feather name="file-text" size={17} color="#FFFFFF" />
-                        <Text style={styles.secondaryDarkBtnText}>Ver Mis Recibos y PDF</Text>
-                    </TouchableOpacity>
-                </View>
             </View>
 
             {/* CUENTA 2: MEDIDOR DE GAS GLP COMÚN */}
@@ -611,7 +854,7 @@ export default function PropietarioDashboard() {
                 <View style={styles.headerRow}>
                     <View>
                         <Text style={[styles.tagBlue, { color: tealAccent }]}>
-                            CUENTA 2 • MEDIDOR DE GAS GLP INDIVIDUAL (m³)
+                            MEDIDOR DE GAS GLP INDIVIDUAL (m³)
                         </Text>
                         <Text style={[styles.cardTitle, { color: colors.text }]}>
                             Estado de Consumo de Gas - Apto {miAptoReal}
@@ -747,14 +990,20 @@ export default function PropietarioDashboard() {
                             </TouchableOpacity>
                         </View>
 
-                        <ScrollView style={{ maxHeight: 460 }} showsVerticalScrollIndicator={false}>
+                        <ScrollView style={{ maxHeight: 470 }} showsVerticalScrollIndicator={false}>
                             <Text style={[styles.label, { color: colors.text }]}>¿Qué cuenta deseas pagar?</Text>
                             <View style={styles.pillGroup}>
-                                {[
-                                    { id: 'MANTENIMIENTO', label: 'Mantenimiento' },
-                                    { id: 'GAS', label: 'Gas GLP' },
-                                    { id: 'EXTRA', label: 'Extraordinaria' },
-                                ].map((c) => (
+                                {(esInquilino
+                                        ? [
+                                            { id: 'EXTRA', label: 'Servicio / Rep.' },
+                                            { id: 'GAS', label: 'Gas GLP' },
+                                        ]
+                                        : [
+                                            { id: 'MANTENIMIENTO', label: 'Mantenimiento' },
+                                            { id: 'EXTRA', label: 'Servicio / Rep.' },
+                                            { id: 'GAS', label: 'Gas GLP' },
+                                        ]
+                                ).map((c) => (
                                     <TouchableOpacity
                                         key={c.id}
                                         style={[
@@ -780,7 +1029,39 @@ export default function PropietarioDashboard() {
                                 ))}
                             </View>
 
-                            {cuentaSeleccionada === 'MANTENIMIENTO' && mesesAdeudados.length > 0 && (
+                            {cuentaSeleccionada === 'EXTRA' && cargosPendientes.length > 0 && (
+                                <View style={{ marginBottom: 12 }}>
+                                    <Text style={[styles.label, { color: colors.text }]}>
+                                        Seleccionar Cargo / Reparación:
+                                    </Text>
+                                    <View style={styles.pillGroup}>
+                                        {cargosPendientes.map((cg) => {
+                                            const activo = cargoUnidadSeleccionado?.idCargoUnidad === cg.idCargoUnidad;
+                                            return (
+                                                <TouchableOpacity
+                                                    key={cg.idCargoUnidad}
+                                                    style={[
+                                                        styles.quickMonthBtn,
+                                                        { backgroundColor: colors.inputBg, borderColor: colors.border },
+                                                        activo && { backgroundColor: colors.primarySoft, borderColor: colors.primary },
+                                                    ]}
+                                                    onPress={() => {
+                                                        setCargoUnidadSeleccionado(cg);
+                                                        setMontoPago(Number(cg.montoPendiente || cg.montoAsignado).toFixed(2));
+                                                        setEtiquetaVoucher(`Pago ${cg.titulo} - Apto ${miAptoReal}`);
+                                                    }}
+                                                >
+                                                    <Text style={[styles.quickMonthTxt, { color: activo ? colors.primary : colors.text }]}>
+                                                        {cg.titulo} (RD$ {Number(cg.montoPendiente).toLocaleString()})
+                                                    </Text>
+                                                </TouchableOpacity>
+                                            );
+                                        })}
+                                    </View>
+                                </View>
+                            )}
+
+                            {!esInquilino && cuentaSeleccionada === 'MANTENIMIENTO' && mesesAdeudados.length > 0 && (
                                 <View style={{ marginBottom: 12 }}>
                                     <Text style={[styles.label, { color: colors.text }]}>
                                         Seleccionar Mes a Pagar:
@@ -860,6 +1141,28 @@ export default function PropietarioDashboard() {
                                         </Text>
                                     </TouchableOpacity>
                                 ))}
+                                <TouchableOpacity
+                                    style={[
+                                        styles.choicePill,
+                                        {
+                                            flex: 1,
+                                            alignItems: 'center',
+                                            backgroundColor: colors.inputBg,
+                                            borderColor: colors.border,
+                                            opacity: 0.7,
+                                        },
+                                    ]}
+                                    onPress={() =>
+                                        ResiAlert.info(
+                                            'Pago con Tarjeta (Próximamente)',
+                                            'Muy pronto podrás pagar directamente con tu tarjeta de crédito o débito desde ResiFlow con confirmación automática.'
+                                        )
+                                    }
+                                >
+                                    <Text style={[styles.choicePillText, { color: colors.subText }]}>
+                                        💳 TARJETA
+                                    </Text>
+                                </TouchableOpacity>
                             </View>
 
                             <View style={{ flexDirection: 'row', gap: 12 }}>
@@ -923,7 +1226,7 @@ export default function PropietarioDashboard() {
                                     styles.uploadBox,
                                     { backgroundColor: colors.primarySoft, borderColor: colors.primary },
                                 ]}
-                                onPress={seleccionarImagenVoucher}
+                                onPress={() => void seleccionarImagenVoucher()}
                             >
                                 <Feather name="image" size={20} color={colors.primary} />
                                 <View style={{ flex: 1 }}>
@@ -984,6 +1287,30 @@ export default function PropietarioDashboard() {
                     </View>
                 </View>
             </Modal>
+
+            {/* VISOR DE COTIZACIÓN / SOPORTE */}
+            <Modal
+                visible={soporteVisor !== null}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setSoporteVisor(null)}
+            >
+                <View style={styles.lightboxBackdrop}>
+                    <View style={styles.lightboxHeader}>
+                        <Text style={styles.lightboxTitle}>{soporteVisor?.titulo}</Text>
+                        <TouchableOpacity style={styles.lightboxClose} onPress={() => setSoporteVisor(null)}>
+                            <Feather name="x" size={22} color="#FFFFFF" />
+                        </TouchableOpacity>
+                    </View>
+                    {soporteVisor?.url ? (
+                        <Image
+                            source={{ uri: soporteVisor.url }}
+                            style={{ flex: 1, width: '100%', marginVertical: 16 }}
+                            resizeMode="contain"
+                        />
+                    ) : null}
+                </View>
+            </Modal>
         </ScrollView>
     );
 }
@@ -1011,6 +1338,10 @@ const styles = StyleSheet.create({
     debtMonthAmount: { fontSize: 14, fontWeight: '900' },
     paySingleMonthBtn: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6 },
     paySingleMonthTxt: { fontSize: 10, fontWeight: '800' },
+    cargoItemCard: { borderWidth: 1, borderRadius: 14, padding: 14 },
+    cargoPayBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 10 },
+    cargoPayBtnTxt: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+    cargoSupportBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, borderWidth: 1 },
     upToDateBox: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderRadius: 14, padding: 16, marginBottom: 16 },
     upToDateTitle: { fontSize: 13, fontWeight: '800' },
     upToDateSub: { fontSize: 12, marginTop: 2 },
@@ -1035,7 +1366,7 @@ const styles = StyleSheet.create({
     label: { fontSize: 12, fontWeight: '700', marginBottom: 6 },
     pillGroup: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
     choicePill: { paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, borderWidth: 1 },
-    choicePillText: { fontSize: 12, fontWeight: '800' },
+    choicePillText: { fontSize: 11, fontWeight: '800' },
     quickMonthBtn: { borderWidth: 1, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
     quickMonthTxt: { fontSize: 11, fontWeight: '800' },
     input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, height: 42, fontSize: 13, marginBottom: 12, outlineStyle: 'none' } as any,
@@ -1048,4 +1379,8 @@ const styles = StyleSheet.create({
     cancelModalText: { fontSize: 14, fontWeight: '700' },
     submitModalBtn: { flex: 1.5, paddingVertical: 13, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
     submitModalText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+    lightboxBackdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.92)', padding: 24, justifyContent: 'space-between' },
+    lightboxHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    lightboxTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '800', flex: 1, paddingRight: 10 },
+    lightboxClose: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.15)', alignItems: 'center', justifyContent: 'center' },
 });

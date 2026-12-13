@@ -17,10 +17,9 @@ import {
     ResiAlertOverlay,
     ResiAssistantWidget,
 } from '../(auth)/login';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import * as Notifications from 'expo-notifications';
-import * as Device from 'expo-device';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const API_BASE = 'https://www.jrtechnology.duckdns.org/systemmanager/api';
 
@@ -42,50 +41,43 @@ export default function AdminLayout() {
     const isDesktop = width >= 900;
     const { colors } = useAppTheme();
 
-    const [session, setSession] = useState<UserSession | null>(null);
-    const idResidencial = session?.idResidencial || 1;
-    const [notifOpen, setNotifOpen] = useState(false);
-    const [periodoActual, setPeriodoActual] = useState('');
-
-    const [infoResidencial, setInfoResidencial] = useState({
-        nombre: 'Cargando...',
-        detalles: 'Conectando con el servidor...',
-    });
+    const [session, setSession] = useState<UserSession | null>(() => SessionStore.getSession());
+    const [nombreResidencial, setNombreResidencial] = useState('Residencial');
+    const [bloquesResumen, setBloquesResumen] = useState('Operativo');
+    const [totalUnidades, setTotalUnidades] = useState<number>(0);
 
     const [notificaciones, setNotificaciones] = useState<any[]>([]);
-    const [pendientesCount, setPendientesCount] = useState(0);
-    const [averiasCount, setAveriasCount] = useState(0);
+    const [notifOpen, setNotifOpen] = useState(false);
 
     useEffect(() => {
         const current = SessionStore.getSession();
-        if (!current) {
+        if (!current || !current.token) {
             router.replace('/(auth)/login');
             return;
         }
-        if (current.rol !== 'ADMIN') {
+        if (current.rol === 'PROPIETARIO' || current.rol === 'INQUILINO') {
             router.replace('/(propietario)');
             return;
         }
+        if (current.rol === 'SEGURIDAD') {
+            router.replace('/(seguridad)' as any);
+            return;
+        }
+        if (current.rol === 'EMPRESA') {
+            router.replace('/(empresa)/dashboard');
+            return;
+        }
+
         setSession(current);
+        if (current.torre) setNombreResidencial(current.torre);
+        void cargarContextoAdmin(current);
 
-        const meses = [
-            'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
-            'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
-        ];
-        const fecha = new Date();
-        setPeriodoActual(`${meses[fecha.getMonth()]} ${fecha.getFullYear()}`);
-
-        // Pasamos el idResidencial real directamente al cargar
-        void cargarDatosResidencial(current.idResidencial);
-        void cargarNotificaciones(current.idResidencial);
-        void registrarPushNotifications(current.id);
-
-        const subscription = Notifications.addNotificationReceivedListener(() => {
-            void cargarNotificaciones(current.idResidencial);
-            ResiAlert.toast('🔔 Tienes una nueva notificación', 'INFO');
+        const subscription = Notifications.addNotificationReceivedListener((notification) => {
+            void cargarNotificaciones(current.id, current.idResidencial);
+            ResiAlert.toast('🔔 ' + (notification.request.content.title || 'Nueva alerta'), 'INFO');
         });
 
-        const responseSubscription = Notifications.addNotificationResponseReceivedListener(response => {
+        const responseSubscription = Notifications.addNotificationResponseReceivedListener((response) => {
             const ruta = response.notification.request.content.data?.ruta;
             if (ruta) router.push(ruta as any);
         });
@@ -94,97 +86,136 @@ export default function AdminLayout() {
             subscription.remove();
             responseSubscription.remove();
         };
+    }, []);
+
+    useEffect(() => {
+        const current = SessionStore.getSession();
+        if (current && current.rol === 'ADMIN' && current.token) {
+            void cargarNotificaciones(current.id, current.idResidencial);
+        }
     }, [pathname]);
 
-    const registrarPushNotifications = async (idUsuario: number) => {
-        if (Device.isDevice) {
-            const { status: existingStatus } = await Notifications.getPermissionsAsync();
-            let finalStatus = existingStatus;
-            if (existingStatus !== 'granted') {
-                const { status } = await Notifications.requestPermissionsAsync();
-                finalStatus = status;
-            }
-            if (finalStatus !== 'granted') return;
+    const cargarContextoAdmin = async (user: UserSession) => {
+        const resId = user.idResidencial || 1;
+        const headers = SessionStore.getAuthHeaders();
+        try {
+            const [resCondo, resProps] = await Promise.all([
+                fetch(`${API_BASE}/residencial?idResidencial=${resId}`, { headers }).catch(() => null),
+                fetch(`${API_BASE}/propietarios?idResidencial=${resId}`, { headers }).catch(() => null),
+            ]);
 
-            try {
-                const tokenData = await Notifications.getExpoPushTokenAsync({
-                    projectId: 'b05bb0a8-2ac2-4c73-a07e-b929289fee5b',
-                });
-                const token = tokenData.data;
-
-                await fetch(`${API_BASE}/usuarios/${idUsuario}/token-push`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ pushToken: token }),
-                });
-            } catch (error) {
-                console.error('Error al registrar el token de notificaciones:', error);
+            if (
+                (resCondo && SessionStore.handleUnauthorized(resCondo.status, router)) ||
+                (resProps && SessionStore.handleUnauthorized(resProps.status, router))
+            ) {
+                return;
             }
+
+            if (resCondo?.ok) {
+                const data = await resCondo.json();
+                const obj = Array.isArray(data)
+                    ? data.find((r: any) => Number(r.id) === Number(resId)) || data[0]
+                    : data;
+                if (obj?.nombre) setNombreResidencial(obj.nombre);
+                if (obj?.bloques) setBloquesResumen(obj.bloques);
+            }
+
+            if (resProps?.ok) {
+                const props = await resProps.json();
+                if (Array.isArray(props)) setTotalUnidades(props.length);
+            }
+        } catch (e) {
+            console.log('No se pudo cargar contexto del residencial');
         }
     };
 
-    // 1. CARGA DINÁMICA USANDO EL ID DEL RESIDENCIAL DE LA SESIÓN
-    const cargarDatosResidencial = async (resId: number) => {
+    const cargarNotificaciones = async (idUsuario: number, resId: number) => {
         try {
-            const response = await fetch(`${API_BASE}/residencial?idResidencial=${resId}`);
-            if (response.ok) {
-                const data = await response.json();
-                setInfoResidencial({
-                    nombre: data.nombre || 'Residencial',
-                    detalles: `${data.bloques || 'Bloques'} • ${data.totalUnidades || 0} Unidades • ${data.estado || 'Operativo'}`,
-                });
-            } else {
-                setInfoResidencial({ nombre: `Residencial #${resId}`, detalles: 'Modo Local' });
+            const res = await fetch(
+                `${API_BASE}/notificaciones/usuario/${idUsuario}?idResidencial=${resId}`,
+                { headers: SessionStore.getAuthHeaders() }
+            );
+            if (SessionStore.handleUnauthorized(res.status, router)) return;
+            if (res.ok) {
+                const lista = await res.json();
+                const ordenadas = Array.isArray(lista)
+                    ? lista.slice().sort((a: any, b: any) => b.id - a.id)
+                    : [];
+                setNotificaciones(ordenadas);
             }
-        } catch (error) {
-            setInfoResidencial({ nombre: `Residencial #${resId}`, detalles: 'Modo Local' });
-        }
-    };
-
-    const cargarNotificaciones = async (resId: number) => {
-        try {
-            const resNotifs = await fetch(`${API_BASE}/notificaciones/admin?idResidencial=${resId}`);
-            if (resNotifs.ok) {
-                const dataNotifs = await resNotifs.json();
-                setNotificaciones(dataNotifs);
-                setPendientesCount(dataNotifs.filter((n: any) => n.tipo === 'PAGO').length);
-                setAveriasCount(dataNotifs.filter((n: any) => n.tipo === 'AVERIA').length);
-            }
-        } catch (error) {
-            console.log('Error cargando notificaciones de la BD');
+        } catch (e) {
+            console.log('Error cargando notificaciones admin');
         }
     };
 
     const eliminarNotificacion = async (idNotificacion: number, ruta: string) => {
         try {
-            await fetch(`${API_BASE}/notificaciones/${idNotificacion}`, { method: 'DELETE' });
+            const res = await fetch(`${API_BASE}/notificaciones/${idNotificacion}`, {
+                method: 'DELETE',
+                headers: SessionStore.getAuthHeaders(),
+            });
+            if (SessionStore.handleUnauthorized(res.status, router)) return;
             setNotifOpen(false);
-            setNotificaciones(prev => prev.filter(n => n.id !== idNotificacion));
-            router.push(ruta as any);
-        } catch (error) {
-            console.log('Error eliminando notificación');
+            setNotificaciones((prev) => prev.filter((n) => n.id !== idNotificacion));
+            if (ruta) router.push(ruta as any);
+        } catch (e) {
+            console.log('Error eliminando notificación admin');
         }
     };
 
-
     const navItems = [
-        { label: 'Inicio', icon: 'grid', path: '/(admin)/dashboard', match: 'dashboard' },
-        { label: 'Finanzas', feather: 'dollar-sign', path: '/(admin)/finanzas', match: 'finanzas', badge: pendientesCount > 0 ? pendientesCount : null },
-        { label: isDesktop ? 'Control Mensual' : 'Pagos', icon: 'Sliders', feather: 'file-text', path: '/(admin)/facturacion', match: 'facturacion' },
-        { label: isDesktop ? 'Propietarios' : 'Propietario', feather: 'users', path: '/(admin)/propietarios', match: 'propietarios' },
-        { label: 'Reportes', feather: 'tool', path: '/(admin)/reportes', match: 'reportes', badge: averiasCount > 0 ? averiasCount : null },
-        { label: 'Reservas', icon: 'calendar', path: '/(admin)/reservas', match: 'reservas'},
-        { label: 'Ajustes', feather: 'settings', path: '/(admin)/settings', match: 'settings' },
+        {
+            label: isDesktop ? 'Dashboard General' : 'Inicio',
+            icon: 'grid',
+            path: '/(admin)/dashboard',
+            match: 'dashboard',
+        },
+        {
+            label: isDesktop ? 'Finanzas & Servicios' : 'Finanzas',
+            icon: 'dollar-sign',
+            path: '/(admin)/finanzas',
+            match: 'finanzas',
+        },
+        {
+            label: isDesktop ? 'Facturación & Gas' : 'Pagos',
+            icon: 'file-text',
+            path: '/(admin)/facturacion',
+            match: 'facturacion',
+        },
+        {
+            label: 'Propietarios',
+            icon: 'users',
+            path: '/(admin)/propietarios',
+            match: 'propietarios',
+        },
+        {
+            label: isDesktop ? 'Comunidad & Avisos' : 'Comunidad',
+            icon: 'message-square',
+            path: '/(admin)/reportes',
+            match: 'reportes',
+        },
+        {
+            label: 'Reservas',
+            icon: 'calendar',
+            path: '/(admin)/reservas',
+            match: 'reservas',
+        },
+        {
+            label: 'Ajustes',
+            icon: 'settings',
+            path: '/(admin)/settings',
+            match: 'settings',
+        },
     ];
 
     const handleLogout = () => {
         ResiAlert.confirm({
-            titulo: 'Cerrar Sesión Segura',
-            mensaje: '¿Deseas salir del panel administrativo de ResiFlow?',
+            titulo: 'Cerrar Sesión',
+            mensaje: '¿Deseas cerrar tu sesión en el Panel Administrativo de ResiFlow?',
             textoConfirmar: 'Sí, Salir',
             peligro: true,
             onConfirm: () => {
-                SessionStore.logout();
+                void SessionStore.logout();
                 router.replace('/(auth)/login');
             },
         });
@@ -192,101 +223,111 @@ export default function AdminLayout() {
 
     if (!session) return null;
 
+    const subtituloCondo = `${bloquesResumen}${totalUnidades > 0 ? ` • ${totalUnidades} Unidades` : ''} • Operativo`;
+
     return (
         <View style={[styles.root, { backgroundColor: colors.bg }]}>
             {isDesktop && (
-                <View style={[styles.sidebar, { backgroundColor: colors.card, borderRightColor: colors.border }]}>
+                <View
+                    style={[
+                        styles.sidebar,
+                        { backgroundColor: colors.card, borderRightColor: colors.border },
+                    ]}
+                >
                     <View>
                         <View style={styles.brandBox}>
                             <View style={[styles.logoIcon, { backgroundColor: colors.primary }]}>
-                                <MaterialCommunityIcons name="home-city-outline" size={24} color="#FFFFFF" />
+                                <MaterialCommunityIcons name="office-building-cog" size={24} color="#FFFFFF" />
                             </View>
                             <View style={{ flex: 1 }}>
                                 <Text style={[styles.brandTitle, { color: colors.text }]}>ResiFlow</Text>
-                                <Text style={[styles.brandSub, { color: colors.subText }]} numberOfLines={1}>{infoResidencial.nombre}</Text>
+                                <Text style={[styles.brandSub, { color: colors.subText }]}>
+                                    Panel Administrativo
+                                </Text>
                             </View>
                         </View>
 
-                        <View style={[styles.roleTag, { backgroundColor: colors.primarySoft }]}>
-                            <View style={[styles.roleDot, { backgroundColor: colors.primary }]} />
-                            <Text style={[styles.roleTagText, { color: colors.primary }]}>ROL: ENCARGADO / ADMIN</Text>
+                        <View style={[styles.unitBanner, { backgroundColor: colors.primarySoft }]}>
+                            <Text style={[styles.unitBannerName, { color: colors.text }]} numberOfLines={1}>
+                                {nombreResidencial}
+                            </Text>
+                            <Text style={[styles.unitBannerCondo, { color: colors.success }]} numberOfLines={1}>
+                                {subtituloCondo}
+                            </Text>
                         </View>
 
-                        <View style={styles.menuList}>
+                        <View style={{ gap: 6 }}>
                             {navItems.map((item) => {
-                                const active = pathname.includes(item.match);
+                                const isActive = pathname.includes(item.match);
                                 return (
                                     <TouchableOpacity
-                                        key={item.match}
-                                        style={[styles.menuItem, active && { backgroundColor: colors.primary }]}
+                                        key={item.path}
+                                        style={[
+                                            styles.menuItem,
+                                            isActive && { backgroundColor: colors.primary },
+                                        ]}
                                         onPress={() => router.push(item.path as any)}
                                     >
                                         <Feather
-                                            name={(item.feather || item.icon) as any}
-                                            size={19}
-                                            color={active ? '#FFFFFF' : colors.subText}
+                                            name={item.icon as any}
+                                            size={18}
+                                            color={isActive ? '#FFFFFF' : colors.subText}
                                         />
-                                        <Text style={[styles.menuText, { color: active ? '#FFFFFF' : colors.subText }, active && { fontWeight: '700' }]}>
+                                        <Text
+                                            style={[
+                                                styles.menuText,
+                                                { color: isActive ? '#FFFFFF' : colors.subText },
+                                                isActive && { fontWeight: '700' },
+                                            ]}
+                                        >
                                             {item.label}
                                         </Text>
-                                        {item.badge ? (
-                                            <View style={[styles.menuBadge, { backgroundColor: active ? '#FFFFFF' : colors.danger }]}>
-                                                <Text style={[styles.menuBadgeText, { color: active ? colors.primary : '#FFFFFF' }]}>
-                                                    {item.badge}
-                                                </Text>
-                                            </View>
-                                        ) : null}
                                     </TouchableOpacity>
                                 );
                             })}
                         </View>
                     </View>
 
-                    <View style={[styles.sidebarFooter, { borderTopColor: colors.border }]}>
-                        <View style={styles.userCard}>
-                            <View style={[styles.avatar, { backgroundColor: colors.primarySoft }]}>
-                                <Text style={[styles.avatarText, { color: colors.primary }]}>{session.nombre.substring(0, 2).toUpperCase()}</Text>
-                            </View>
-                            <View style={{ flex: 1 }}>
-                                <Text style={[styles.userName, { color: colors.text }]} numberOfLines={1}>{session.nombre}</Text>
-                                <Text style={[styles.userEmail, { color: colors.subText }]} numberOfLines={1}>{session.email}</Text>
-                            </View>
-                        </View>
-                        <TouchableOpacity style={[styles.logoutBtn, { backgroundColor: colors.dangerBg }]} onPress={handleLogout}>
-                            <Feather name="log-out" size={16} color={colors.danger} />
-                            <Text style={[styles.logoutText, { color: colors.danger }]}>Cerrar Sesión Segura</Text>
-                        </TouchableOpacity>
-                    </View>
+                    <TouchableOpacity
+                        style={[styles.logoutBtn, { backgroundColor: colors.dangerBg }]}
+                        onPress={handleLogout}
+                    >
+                        <Feather name="log-out" size={16} color={colors.danger} />
+                        <Text style={[styles.logoutText, { color: colors.danger }]}>Cerrar Sesión</Text>
+                    </TouchableOpacity>
                 </View>
             )}
 
-            <View style={styles.mainArea}>
-                <View style={[
-                    styles.topbar,
-                    {
-                        backgroundColor: colors.card,
-                        borderBottomColor: colors.border,
-                        paddingTop: isDesktop ? 0 : insets.top,
-                        height: isDesktop ? 68 : 68 + insets.top
-                    }
-                ]}>
-                    <View style={styles.topbarLeft}>
-                        <View>
-                            <Text style={[styles.residentialName, { color: colors.text }]}>{infoResidencial.nombre}</Text>
-                            <Text style={[styles.residentialMeta, { color: colors.success }]}>{infoResidencial.detalles}</Text>
-                        </View>
+            <View style={{ flex: 1 }}>
+                <View
+                    style={[
+                        styles.topbar,
+                        {
+                            backgroundColor: colors.card,
+                            borderBottomColor: colors.border,
+                            paddingTop: isDesktop ? 0 : insets.top,
+                            height: isDesktop ? 66 : 66 + insets.top,
+                        },
+                    ]}
+                >
+                    <View style={{ flex: 1, paddingRight: 10 }}>
+                        <Text style={[styles.topbarName, { color: colors.text }]} numberOfLines={1}>
+                            {nombreResidencial}
+                        </Text>
+                        <Text style={[styles.topbarUnit, { color: colors.success }]} numberOfLines={1}>
+                            {subtituloCondo}
+                        </Text>
                     </View>
 
-                    <View style={styles.topbarRight}>
-                        {isDesktop && (
-                            <View style={[styles.periodPill, { backgroundColor: colors.inputBg }]}>
-                                <Feather name="calendar" size={14} color={colors.primary} />
-                                <Text style={[styles.periodText, { color: colors.text }]}>{periodoActual}</Text>
-                            </View>
-                        )}
-
-                        <TouchableOpacity style={[styles.bellBtn, { backgroundColor: colors.inputBg, borderColor: colors.border }]} onPress={() => setNotifOpen(true)}>
-                            <Feather name="bell" size={20} color={colors.text} />
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                        <TouchableOpacity
+                            style={[
+                                styles.bellBtn,
+                                { backgroundColor: colors.inputBg, borderColor: colors.border },
+                            ]}
+                            onPress={() => setNotifOpen(true)}
+                        >
+                            <Feather name="bell" size={19} color={colors.text} />
                             {notificaciones.length > 0 && (
                                 <View style={[styles.bellBadge, { backgroundColor: colors.danger }]}>
                                     <Text style={styles.bellBadgeText}>{notificaciones.length}</Text>
@@ -294,40 +335,52 @@ export default function AdminLayout() {
                             )}
                         </TouchableOpacity>
 
-                        {!isDesktop && (
-                            <TouchableOpacity style={styles.mobileLogout} onPress={handleLogout}>
-                                <Feather name="log-out" size={18} color={colors.danger} />
-                            </TouchableOpacity>
-                        )}
+                        <TouchableOpacity
+                            style={[styles.bellBtn, { backgroundColor: colors.dangerBg, borderColor: colors.dangerBg }]}
+                            onPress={handleLogout}
+                        >
+                            <Feather name="log-out" size={17} color={colors.danger} />
+                        </TouchableOpacity>
                     </View>
                 </View>
 
-                <View style={[styles.slotContainer, !isDesktop && { paddingBottom: Math.max(insets.bottom + 85, 100) }]}>
+                <View style={[{ flex: 1 }, !isDesktop && { paddingBottom: Math.max(insets.bottom + 85, 100) }]}>
                     <Slot />
                 </View>
 
                 {!isDesktop && (
-                    <View style={[
-                        styles.bottomNav,
-                        {
-                            backgroundColor: colors.card,
-                            bottom: Math.max(insets.bottom + 15, 20),
-                            borderColor: colors.border
-                        }
-                    ]}>
+                    <View
+                        style={[
+                            styles.bottomNav,
+                            {
+                                backgroundColor: colors.card,
+                                bottom: Math.max(insets.bottom + 14, 18),
+                                borderColor: colors.border,
+                            },
+                        ]}
+                    >
                         {navItems.map((item) => {
                             const active = pathname.includes(item.match);
                             return (
-                                <TouchableOpacity key={item.match} style={styles.bottomNavItem} onPress={() => router.push(item.path as any)}>
-                                    <View style={{ position: 'relative' }}>
-                                        <Feather name={(item.feather || item.icon) as any} size={22} color={active ? colors.primary : colors.subText} />
-                                        {item.badge ? <View style={[styles.bottomNavBadge, { backgroundColor: colors.danger }]} /> : null}
-                                    </View>
+                                <TouchableOpacity
+                                    key={item.path}
+                                    style={styles.bottomNavItem}
+                                    onPress={() => router.push(item.path as any)}
+                                >
+                                    <Feather
+                                        name={item.icon as any}
+                                        size={19}
+                                        color={active ? colors.primary : colors.subText}
+                                    />
                                     <Text
-                                        style={[styles.bottomNavText, { color: active ? colors.primary : colors.subText }, active && { fontWeight: '700' }]}
+                                        style={[
+                                            styles.bottomNavText,
+                                            { color: active ? colors.primary : colors.subText },
+                                            active && { fontWeight: '700' },
+                                        ]}
                                         numberOfLines={1}
                                     >
-                                        {item.label.split(' ')[0]}
+                                        {item.label}
                                     </Text>
                                 </TouchableOpacity>
                             );
@@ -336,13 +389,20 @@ export default function AdminLayout() {
                 )}
             </View>
 
-            <Modal visible={notifOpen} transparent animationType="fade">
+            <Modal visible={notifOpen} transparent animationType="fade" onRequestClose={() => setNotifOpen(false)}>
                 <View style={styles.modalBackdrop}>
-                    <View style={[styles.notifModal, { backgroundColor: colors.card }]}>
+                    <View
+                        style={[
+                            styles.notifModal,
+                            { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 },
+                        ]}
+                    >
                         <View style={[styles.notifHeader, { borderBottomColor: colors.border }]}>
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                                 <Feather name="bell" size={18} color={colors.primary} />
-                                <Text style={[styles.notifTitle, { color: colors.text }]}>Centro de Notificaciones</Text>
+                                <Text style={[styles.notifTitle, { color: colors.text }]}>
+                                    Alertas Administrativas ({notificaciones.length})
+                                </Text>
                             </View>
                             <TouchableOpacity onPress={() => setNotifOpen(false)}>
                                 <Feather name="x" size={20} color={colors.subText} />
@@ -351,24 +411,41 @@ export default function AdminLayout() {
                         <ScrollView style={{ maxHeight: 360 }}>
                             {notificaciones.length === 0 ? (
                                 <Text style={{ textAlign: 'center', marginVertical: 20, color: colors.subText }}>
-                                    No hay notificaciones nuevas
+                                    No tienes alertas nuevas.
                                 </Text>
                             ) : (
                                 notificaciones.map((n) => (
                                     <TouchableOpacity
                                         key={n.id}
                                         style={[styles.notifItem, { borderBottomColor: colors.inputBg }]}
-                                        onPress={() => eliminarNotificacion(n.id, n.ruta)}
+                                        onPress={() => void eliminarNotificacion(n.id, n.ruta)}
                                     >
-                                        <View style={[styles.notifIconBox, { backgroundColor: n.tipo === 'PAGO' ? colors.primarySoft : colors.dangerBg }]}>
-                                            <Feather name={n.tipo === 'PAGO' ? 'dollar-sign' : 'alert-triangle'} size={18} color={n.tipo === 'PAGO' ? colors.primary : colors.danger} />
+                                        <View
+                                            style={[
+                                                styles.notifIconBox,
+                                                {
+                                                    backgroundColor:
+                                                        n.tipo === 'SISTEMA' ? colors.primarySoft : colors.dangerBg,
+                                                },
+                                            ]}
+                                        >
+                                            <Feather
+                                                name={n.tipo === 'SISTEMA' ? 'info' : 'alert-circle'}
+                                                size={18}
+                                                color={n.tipo === 'SISTEMA' ? colors.primary : colors.danger}
+                                            />
                                         </View>
                                         <View style={{ flex: 1 }}>
                                             <Text style={[styles.notifItemTitle, { color: colors.text }]}>{n.titulo}</Text>
                                             <Text style={[styles.notifItemSub, { color: colors.subText }]}>{n.detalle}</Text>
-                                            <Text style={[styles.notifItemTime, { color: colors.subText }]}>{n.fecha?.split(' ')[0] || 'Reciente'}</Text>
+                                            <Text style={[styles.notifItemTime, { color: colors.subText }]}>
+                                                {n.fecha?.split(' ')[0] || 'Reciente'}
+                                            </Text>
                                         </View>
-                                        <TouchableOpacity onPress={() => eliminarNotificacion(n.id, n.ruta)} style={{ padding: 5 }}>
+                                        <TouchableOpacity
+                                            onPress={() => void eliminarNotificacion(n.id, n.ruta)}
+                                            style={{ padding: 5 }}
+                                        >
                                             <Feather name="x" size={16} color={colors.subText} />
                                         </TouchableOpacity>
                                     </TouchableOpacity>
@@ -387,72 +464,50 @@ export default function AdminLayout() {
 
 const styles = StyleSheet.create({
     root: { flex: 1, flexDirection: 'row' },
-    sidebar: { width: 265, borderRightWidth: 1, padding: 20, justifyContent: 'space-between' },
+    sidebar: { width: 260, borderRightWidth: 1, padding: 20, justifyContent: 'space-between' },
     brandBox: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 20 },
-    logoIcon: { width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+    logoIcon: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
     brandTitle: { fontSize: 20, fontWeight: '800' },
     brandSub: { fontSize: 12 },
-    roleTag: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, marginBottom: 20 },
-    roleDot: { width: 7, height: 7, borderRadius: 4 },
-    roleTagText: { fontSize: 11, fontWeight: '800' },
-    menuList: { gap: 6 },
+    unitBanner: { borderRadius: 12, padding: 14, marginBottom: 20 },
+    unitBannerName: { fontSize: 14, fontWeight: '800' },
+    unitBannerCondo: { fontSize: 11, fontWeight: '700', marginTop: 3 },
     menuItem: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 12 },
-    menuText: { flex: 1, fontSize: 14, fontWeight: '600' },
-    menuBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 10 },
-    menuBadgeText: { fontSize: 11, fontWeight: '800' },
-    sidebarFooter: { borderTopWidth: 1, paddingTop: 16, gap: 12 },
-    userCard: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    avatar: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
-    avatarText: { fontWeight: '800', fontSize: 14 },
-    userName: { fontSize: 13, fontWeight: '700' },
-    userEmail: { fontSize: 11 },
-    logoutBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 10, borderRadius: 10 },
+    menuText: { fontSize: 14, fontWeight: '600' },
+    logoutBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12, borderRadius: 10 },
     logoutText: { fontSize: 13, fontWeight: '700' },
-    mainArea: { flex: 1 },
-    topbar: { height: 68, borderBottomWidth: 1, paddingHorizontal: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    topbarLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-    residentialName: { fontSize: 16, fontWeight: '800' },
-    residentialMeta: { fontSize: 12, fontWeight: '600' },
-    topbarRight: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-    periodPill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 20 },
-    periodText: { fontSize: 12, fontWeight: '700' },
-    bellBtn: { width: 40, height: 40, borderRadius: 20, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-    bellBadge: { position: 'absolute', top: -2, right: -2, width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+    topbar: { height: 66, borderBottomWidth: 1, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    topbarName: { fontSize: 16, fontWeight: '800' },
+    topbarUnit: { fontSize: 12, fontWeight: '700' },
+    bellBtn: { width: 38, height: 38, borderRadius: 19, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+    bellBadge: { position: 'absolute', top: -3, right: -3, width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
     bellBadgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
-    mobileLogout: { padding: 8 },
-    slotContainer: { flex: 1 },
     bottomNav: {
         position: 'absolute',
-        left: 16,
-        right: 16,
-        height: 70,
-        borderRadius: 35,
+        left: 10,
+        right: 10,
+        height: 68,
+        borderRadius: 34,
         borderWidth: 1,
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        paddingHorizontal: 16,
+        paddingHorizontal: 8,
         shadowColor: '#000',
         shadowOffset: { width: 0, height: 10 },
         shadowOpacity: 0.1,
         shadowRadius: 20,
         elevation: 12,
     },
-    bottomNavItem: {
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 4,
-        flex: 1,
-    },
-    bottomNavText: { fontSize: 11 },
-    bottomNavBadge: { position: 'absolute', top: -2, right: -4, width: 8, height: 8, borderRadius: 4 },
-    modalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)', justifyContent: 'flex-start', alignItems: 'flex-end', paddingTop: 70, paddingRight: 24 },
-    notifModal: { width: 380, maxWidth: '92%', borderRadius: 16, padding: 18, shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 20, elevation: 8 },
+    bottomNavItem: { alignItems: 'center', justifyContent: 'center', gap: 3, flex: 1 },
+    bottomNavText: { fontSize: 9.5 },
+    modalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)', justifyContent: 'flex-start', alignItems: 'flex-end', paddingTop: 70, paddingRight: 20 },
+    notifModal: { width: 380, maxWidth: '92%', borderRadius: 16, padding: 18, shadowColor: '#0F172A', shadowOpacity: 0.15, shadowRadius: 20, elevation: 8 },
     notifHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 12, borderBottomWidth: 1, marginBottom: 8 },
     notifTitle: { fontSize: 15, fontWeight: '800' },
-    notifItem: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1 },
+    notifItem: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 12, borderBottomWidth: 1 },
     notifIconBox: { width: 40, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
     notifItemTitle: { fontSize: 13, fontWeight: '700' },
-    notifItemSub: { fontSize: 12, marginTop: 2 },
-    notifItemTime: { fontSize: 11, marginTop: 4 },
+    notifItemSub: { fontSize: 12, marginTop: 2, lineHeight: 16 },
+    notifItemTime: { fontSize: 11, marginTop: 6, fontWeight: '600' },
 });

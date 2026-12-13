@@ -1,0 +1,25 @@
+# Dependencias y cachés (EAS reinstala todo limpio en la nube)
+node_modules/
+.expo/
+.expo-shared/
+dist/
+web-build/
+.git/
+
+# Versión de escritorio (no se usa en builds Android/iOS)
+desktop/
+
+# Archivos de IntelliJ, VS Code y sistema operativo
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Logs y archivos temporales/borradores locales
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+*.log
+resiflow-*.txt
+AGENTS.md

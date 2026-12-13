@@ -12,6 +12,7 @@ import {
     ActivityIndicator,
     useWindowDimensions,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Feather, Ionicons } from '@expo/vector-icons';
 import { ResiAlert, SessionStore, UserSession } from '../(auth)/login';
 import { useAppTheme } from '../../hooks/useAppTheme';
@@ -20,7 +21,8 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as ImagePicker from 'expo-image-picker';
 
-const API_BASE = 'https://www.jrtechnology.duckdns.org/systemmanager/api';
+const MEDIA_BASE = 'https://www.jrtechnology.duckdns.org';
+const API_BASE = `${MEDIA_BASE}/systemmanager/api`;
 
 interface FilaContabilidad {
     apto: string;
@@ -29,11 +31,13 @@ interface FilaContabilidad {
     descripcion: string;
     montoPagar: number;
     balance: number;
+    tieneCuotaPersonalizada?: boolean;
 }
 
 interface MesContable {
     id?: number;
     mesAnio: string;
+    estado?: 'BORRADOR' | 'PUBLICADO';
     montoFinalRecibos?: number;
     facturasUris?: Array<string | null>;
     filas: FilaContabilidad[];
@@ -51,19 +55,29 @@ interface LecturaGasItem {
     modificado?: boolean;
 }
 
-const aBase64Puro = (uri: string | null): string | null => {
+const resolverUrlImagen = (ruta: string | null | undefined): string | null => {
+    if (!ruta || !ruta.trim()) return null;
+    const limpia = ruta.trim();
+    if (limpia.startsWith('http://') || limpia.startsWith('https://') || limpia.startsWith('data:image')) {
+        return limpia;
+    }
+    if (limpia.startsWith('/')) {
+        return `${MEDIA_BASE}${limpia}`;
+    }
+    return `data:image/jpeg;base64,${limpia}`;
+};
+
+const extraerBase64Nuevo = (uri: string | null): string | null => {
     if (!uri) return null;
+    if (uri.startsWith('http://') || uri.startsWith('https://') || uri.startsWith('/uploads/')) {
+        return null;
+    }
     const partes = uri.split(',');
     return partes.length > 1 ? partes[1] : uri;
 };
 
-const desdeBase64Puro = (b64: string | null | undefined): string | null => {
-    if (!b64) return null;
-    if (b64.startsWith('data:image') || b64.startsWith('http')) return b64;
-    return `data:image/jpeg;base64,${b64}`;
-};
-
 export default function FacturacionScreen() {
+    const router = useRouter();
     const { width } = useWindowDimensions();
     const insets = useSafeAreaInsets();
     const isDesktop = width >= 900;
@@ -77,12 +91,11 @@ export default function FacturacionScreen() {
     const [enviandoGasApto, setEnviandoGasApto] = useState<string | null>(null);
 
     const [busquedaMes, setBusquedaMes] = useState('');
-    const [propietariosBase, setPropietariosBase] = useState<any[]>([]);
     const [mesesDisponibles, setMesesDisponibles] = useState<string[]>([]);
     const [historialMeses, setHistorialMeses] = useState<MesContable[]>([]);
 
     const [modalVisible, setModalVisible] = useState(false);
-    const [modoModal, setModoModal] = useState<'REGISTRAR' | 'ACTUALIZAR'>('REGISTRAR');
+    const [modoModal, setModoModal] = useState<'REGISTRAR' | 'ACTUALIZAR' | 'PUBLICAR_BORRADOR'>('REGISTRAR');
     const [registroEditandoId, setRegistroEditandoId] = useState<number | undefined>(undefined);
     const [dropdownAbierto, setDropdownAbierto] = useState(false);
 
@@ -110,13 +123,23 @@ export default function FacturacionScreen() {
 
     const cargarTodoDesdeAPI = async () => {
         setCargando(true);
+        const headers = SessionStore.getAuthHeaders();
         try {
             const [resMeses, resProp, resFin, resGas] = await Promise.all([
-                fetch(`${API_BASE}/mescuotas?idResidencial=${idResidencial}`).catch(() => null),
-                fetch(`${API_BASE}/propietarios?idResidencial=${idResidencial}`).catch(() => null),
-                fetch(`${API_BASE}/registro-financiero?idResidencial=${idResidencial}`).catch(() => null),
-                fetch(`${API_BASE}/registro-gas?idResidencial=${idResidencial}`).catch(() => null),
+                fetch(`${API_BASE}/mescuotas?idResidencial=${idResidencial}`, { headers }).catch(() => null),
+                fetch(`${API_BASE}/propietarios?idResidencial=${idResidencial}`, { headers }).catch(() => null),
+                fetch(`${API_BASE}/registro-financiero?idResidencial=${idResidencial}`, { headers }).catch(() => null),
+                fetch(`${API_BASE}/registro-gas?idResidencial=${idResidencial}`, { headers }).catch(() => null),
             ]);
+
+            if (
+                (resMeses && SessionStore.handleUnauthorized(resMeses.status, router)) ||
+                (resProp && SessionStore.handleUnauthorized(resProp.status, router)) ||
+                (resFin && SessionStore.handleUnauthorized(resFin.status, router)) ||
+                (resGas && SessionStore.handleUnauthorized(resGas.status, router))
+            ) {
+                return;
+            }
 
             if (resMeses?.ok) {
                 const dataMeses = await resMeses.json();
@@ -130,48 +153,58 @@ export default function FacturacionScreen() {
                     ...p,
                     apto: p.apto || p.numApto || 'S/N',
                     propietario: String(p.nombre || p.nombrePropietario || 'Propietario').replace(/\s+/g, ' ').trim(),
+                    cuotaBase: parseFloat(p.cuotaBase ?? 0) || 0,
                     balance: parseFloat(p.balance ?? p.saldoPendiente ?? 0),
                     estado: p.estado,
                 }));
-                setPropietariosBase(listaProps);
             }
 
             if (resFin?.ok && listaProps.length > 0) {
                 const dataFin = await resFin.json();
 
                 const registrosOrdenados = dataFin.slice().sort((a: any, b: any) => a.id - b.id);
-                let sumaCobrosFuturos = 0;
+                const sumaFuturosPorApto = new Map<string, number>();
 
                 const mesesMapeados: MesContable[] = registrosOrdenados.reverse().map((reg: any) => {
                     const cuota = parseFloat(reg.cuotaMensual ?? 0);
                     const montoPagarReg = parseFloat(reg.montoPagar ?? cuota);
+                    const estadoReg = String(reg.estado || 'PUBLICADO').toUpperCase() === 'BORRADOR'
+                        ? 'BORRADOR'
+                        : 'PUBLICADO';
 
-                    const filas = listaProps.map((p) => {
-                        const balanceHistorico = p.balance + sumaCobrosFuturos;
+                    const filas: FilaContabilidad[] = listaProps.map((p) => {
+                        const tieneCustom = p.cuotaBase > 0;
+                        const cuotaUnidad = tieneCustom ? p.cuotaBase : montoPagarReg;
+                        const acumuladoFuturo = sumaFuturosPorApto.get(p.apto) || 0;
+                        const balanceHistorico = p.balance + acumuladoFuturo;
+
+                        if (estadoReg === 'PUBLICADO') {
+                            sumaFuturosPorApto.set(p.apto, acumuladoFuturo + cuotaUnidad);
+                        }
 
                         return {
                             apto: p.apto,
                             propietario: p.propietario,
-                            cuotaMensual: cuota,
+                            cuotaMensual: tieneCustom ? p.cuotaBase : cuota,
                             descripcion: reg.descripcion,
-                            montoPagar: montoPagarReg,
+                            montoPagar: cuotaUnidad,
                             balance: balanceHistorico,
+                            tieneCuotaPersonalizada: tieneCustom,
                         };
                     });
-
-                    sumaCobrosFuturos += montoPagarReg;
 
                     return {
                         id: reg.id,
                         mesAnio: (reg.mesCuota || 'octubre-2026').toLowerCase(),
+                        estado: estadoReg,
                         montoFinalRecibos: montoPagarReg,
                         facturasUris: [
-                            desdeBase64Puro(reg.img1),
-                            desdeBase64Puro(reg.img2),
-                            desdeBase64Puro(reg.img3),
-                            desdeBase64Puro(reg.img4),
+                            resolverUrlImagen(reg.img1Url ?? reg.img1),
+                            resolverUrlImagen(reg.img2Url ?? reg.img2),
+                            resolverUrlImagen(reg.img3Url ?? reg.img3),
+                            resolverUrlImagen(reg.img4Url ?? reg.img4),
                         ],
-                        filas: filas,
+                        filas,
                     };
                 });
 
@@ -220,11 +253,51 @@ export default function FacturacionScreen() {
         }
     };
 
+    const borradorPendiente = historialMeses.find((m) => m.estado === 'BORRADOR') || null;
     const textoBusquedaLimpio = busquedaMes.trim().toLowerCase();
     const tieneMesEscrito = textoBusquedaLimpio.length > 0;
     const mesActualObj = tieneMesEscrito
         ? historialMeses.find((m) => m.mesAnio.toLowerCase().includes(textoBusquedaLimpio)) || historialMeses[0]
         : historialMeses[0];
+
+    const abrirModalConMesExistente = (existente: MesContable, modo: 'ACTUALIZAR' | 'PUBLICAR_BORRADOR') => {
+        const primeraFila = existente.filas[0];
+        const desc = primeraFila?.descripcion || '';
+        const descLower = desc.toLowerCase();
+        const esDescBorrador = descLower.includes('borrador generado');
+        const partesExtras = esDescBorrador
+            ? []
+            : desc
+                .split(',')
+                .map((s) => s.trim())
+                .filter(
+                    (s) =>
+                        s &&
+                        !s.toLowerCase().includes('agua') &&
+                        !s.toLowerCase().includes('luz') &&
+                        !s.toLowerCase().includes('mantenimiento')
+                );
+
+        setModoModal(modo);
+        setRegistroEditandoId(existente.id);
+        setCuotaDelMes(existente.mesAnio);
+        setMontoCuota(existente.montoFinalRecibos ? String(existente.montoFinalRecibos) : primeraFila ? String(primeraFila.cuotaMensual) : '');
+        setCheckAgua(!esDescBorrador && descLower.includes('agua'));
+        setCheckMant(!esDescBorrador && descLower.includes('mantenimiento'));
+        setCheckLuz(!esDescBorrador && descLower.includes('luz'));
+        setCheckOtros(partesExtras.length > 0);
+        setTextoOtros(partesExtras.join(', '));
+        setMontoFinal(
+            existente.montoFinalRecibos
+                ? String(existente.montoFinalRecibos)
+                : primeraFila
+                    ? String(primeraFila.montoPagar)
+                    : ''
+        );
+        setFacturasUris(existente.facturasUris || [null, null, null, null]);
+        setDropdownAbierto(false);
+        setModalVisible(true);
+    };
 
     const handleAccionPrincipal = () => {
         setDropdownAbierto(false);
@@ -242,45 +315,22 @@ export default function FacturacionScreen() {
             setFacturasUris([null, null, null, null]);
             setModalVisible(true);
         } else {
-            setModoModal('ACTUALIZAR');
             const existente = historialMeses.find(
                 (m) =>
                     m.mesAnio.toLowerCase() === textoBusquedaLimpio ||
                     m.mesAnio.toLowerCase().includes(textoBusquedaLimpio)
             );
             if (existente) {
-                const primeraFila = existente.filas[0];
-                const desc = primeraFila?.descripcion || '';
-                const descLower = desc.toLowerCase();
-                const partesExtras = desc
-                    .split(',')
-                    .map((s) => s.trim())
-                    .filter(
-                        (s) =>
-                            s &&
-                            !s.toLowerCase().includes('agua') &&
-                            !s.toLowerCase().includes('luz') &&
-                            !s.toLowerCase().includes('mantenimiento')
-                    );
-
-                setRegistroEditandoId(existente.id);
-                setCuotaDelMes(existente.mesAnio);
-                setMontoCuota(primeraFila ? String(primeraFila.cuotaMensual) : '');
-                setCheckAgua(descLower.includes('agua'));
-                setCheckMant(descLower.includes('mantenimiento'));
-                setCheckLuz(descLower.includes('luz'));
-                setCheckOtros(partesExtras.length > 0);
-                setTextoOtros(partesExtras.join(', '));
-                setMontoFinal(
-                    existente.montoFinalRecibos
-                        ? String(existente.montoFinalRecibos)
-                        : primeraFila
-                            ? String(primeraFila.montoPagar)
-                            : ''
+                abrirModalConMesExistente(
+                    existente,
+                    existente.estado === 'BORRADOR' ? 'PUBLICAR_BORRADOR' : 'ACTUALIZAR'
                 );
-                setFacturasUris(existente.facturasUris || [null, null, null, null]);
+            } else {
+                setModoModal('REGISTRAR');
+                setRegistroEditandoId(undefined);
+                setCuotaDelMes(textoBusquedaLimpio);
+                setModalVisible(true);
             }
-            setModalVisible(true);
         }
     };
 
@@ -373,9 +423,10 @@ export default function FacturacionScreen() {
             const url = itemGas.id ? `${API_BASE}/registro-gas/${itemGas.id}` : `${API_BASE}/registro-gas`;
             const response = await fetch(url, {
                 method: itemGas.id ? 'PUT' : 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: SessionStore.getAuthHeaders(true),
                 body: JSON.stringify(payloadGas),
             });
+            if (SessionStore.handleUnauthorized(response.status, router)) return;
 
             if (response.ok) {
                 const guardado = await response.json();
@@ -392,7 +443,8 @@ export default function FacturacionScreen() {
                     'SUCCESS'
                 );
             } else {
-                ResiAlert.error('Error', `No se pudo guardar la lectura para ${itemGas.apto}.`);
+                const errData = await response.json().catch(() => null);
+                ResiAlert.error('Error', errData?.message || `No se pudo guardar la lectura para ${itemGas.apto}.`);
             }
         } catch (error) {
             ResiAlert.error('Fallo', 'Problema al enviar gas.');
@@ -425,40 +477,42 @@ export default function FacturacionScreen() {
             cuotaMensual: cuotaNum,
             descripcion: descripcionFinal,
             montoPagar: finalNum,
-            img1: aBase64Puro(facturasUris[0]),
-            img2: aBase64Puro(facturasUris[1]),
-            img3: aBase64Puro(facturasUris[2]),
-            img4: aBase64Puro(facturasUris[3]),
+            img1: extraerBase64Nuevo(facturasUris[0]),
+            img2: extraerBase64Nuevo(facturasUris[1]),
+            img3: extraerBase64Nuevo(facturasUris[2]),
+            img4: extraerBase64Nuevo(facturasUris[3]),
         };
 
         setGuardandoModal(true);
         try {
+            const esPublicarBorrador = modoModal === 'PUBLICAR_BORRADOR' && registroEditandoId !== undefined;
             const esPut = modoModal === 'ACTUALIZAR' && registroEditandoId !== undefined;
-            const url = esPut
-                ? `${API_BASE}/registro-financiero/${registroEditandoId}`
-                : `${API_BASE}/registro-financiero`;
+
+            const url = esPublicarBorrador
+                ? `${API_BASE}/registro-financiero/${registroEditandoId}/publicar`
+                : esPut
+                    ? `${API_BASE}/registro-financiero/${registroEditandoId}`
+                    : `${API_BASE}/registro-financiero`;
 
             const response = await fetch(url, {
                 method: esPut ? 'PUT' : 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: SessionStore.getAuthHeaders(true),
                 body: JSON.stringify(payloadFinanciero),
             });
+            if (SessionStore.handleUnauthorized(response.status, router)) return;
 
             if (response.ok) {
-                if (!esPut) {
-                    await fetch(`${API_BASE}/mescuotas/${mesObjetivo}?idResidencial=${idResidencial}`, {
-                        method: 'DELETE',
-                    });
-                }
-
                 await cargarTodoDesdeAPI();
                 setModalVisible(false);
                 ResiAlert.success(
-                    esPut ? 'Actualizado' : 'Emitida',
-                    `Registro de ${mesObjetivo.toUpperCase()} procesado.`
+                    esPublicarBorrador ? 'Borrador Publicado' : esPut ? 'Actualizado' : 'Emitida',
+                    esPublicarBorrador
+                        ? `La cuota de ${mesObjetivo.toUpperCase()} fue publicada, aplicada a los balances y notificada a los propietarios.`
+                        : `Registro de ${mesObjetivo.toUpperCase()} procesado.`
                 );
             } else {
-                ResiAlert.error('Error', 'El servidor rechazó el registro.');
+                const errData = await response.json().catch(() => null);
+                ResiAlert.error('Error', errData?.message || 'El servidor rechazó el registro.');
             }
         } catch (error) {
             ResiAlert.error('Error de Conexión', 'Fallo de red al guardar.');
@@ -541,8 +595,6 @@ export default function FacturacionScreen() {
                         .font-bold { font-weight: bold; }
                         .c-verde { color: #27AE60; }
                         .c-rojo { color: #C0392B; }
-                        .nota-titulo { font-size: 12px; font-weight: bold; margin-top: 20px; margin-bottom: 4px; }
-                        .nota-lista { margin: 0; padding-left: 15px; font-size: 11px; line-height: 1.4; }
                         .footer { margin-top: 30px; width: 100%; font-size: 10px; color: gray; display: flex; justify-content: space-between; }
                         .page-break { page-break-before: always; }
                         .img-container { text-align: center; margin-top: 40px; }
@@ -555,7 +607,7 @@ export default function FacturacionScreen() {
                     <table class="tabla-resumen">
                         <tr>
                             <td><div class="resumen-lbl">TOTAL RECIBIDO</div><div class="resumen-val">DOP$ ${totalRecibido.toFixed(2)}</div></td>
-                            <td><div class="resumen-lbl">CUOTA</div><div class="resumen-val">DOP$ ${(mesActualObj.filas[0]?.cuotaMensual || 0).toFixed(2)}</div></td>
+                            <td><div class="resumen-lbl">CUOTA BASE</div><div class="resumen-val">DOP$ ${(mesActualObj.montoFinalRecibos || 0).toFixed(2)}</div></td>
                             <td><div class="resumen-lbl">A PAGAR</div><div class="resumen-val">DOP$ ${(mesActualObj.montoFinalRecibos || 0).toFixed(2)}</div></td>
                             <td><div class="resumen-lbl">PENDIENTE</div><div class="resumen-val val-rojo">DOP$ ${totalPendiente.toFixed(2)}</div></td>
                         </tr>
@@ -577,7 +629,7 @@ export default function FacturacionScreen() {
                     </table>
                     <div class="footer">
                         <span>Generado el: ${fechaStr} | ResiFlow Administrativo</span>
-                        <span>ResiFlow v4.5.2</span>
+                        <span>ResiFlow v5.3.0</span>
                     </div>
                     ${anexosImagenesHTML}
                     ${autoPrintWeb ? '<script>window.onload = function() { window.print(); }</script>' : ''}
@@ -630,7 +682,7 @@ export default function FacturacionScreen() {
                                     const ctx = canvas.getContext('2d');
                                     const mesCuota = "${mesActualObj.mesAnio.toUpperCase()}";
                                     const totalRecibido = ${totalRecibido};
-                                    const cuota = ${mesActualObj.filas[0]?.cuotaMensual || 0};
+                                    const cuota = ${mesActualObj.montoFinalRecibos || 0};
                                     const aPagar = ${mesActualObj.montoFinalRecibos || 0};
                                     const pendiente = ${totalPendiente};
                                     const filas = ${JSON.stringify(mesActualObj.filas)};
@@ -845,6 +897,7 @@ export default function FacturacionScreen() {
     };
 
     const bottomSafeModal = Platform.OS === 'android' ? Math.max(insets.bottom + 20, 44) : Math.max(insets.bottom, 20);
+    const esPeriodoBorrador = mesActualObj?.estado === 'BORRADOR';
 
     return (
         <ScrollView style={[styles.container, { backgroundColor: colors.bg }]} contentContainerStyle={styles.content}>
@@ -882,6 +935,32 @@ export default function FacturacionScreen() {
                 </View>
             ) : vistaActiva === 'CONTABILIDAD' ? (
                 <View style={{ gap: 18 }}>
+                    {/* BANNER DE BORRADOR AUTOMÁTICO PENDIENTE DE PUBLICAR */}
+                    {borradorPendiente && (
+                        <View style={[styles.draftBanner, { backgroundColor: colors.warningBg, borderColor: colors.warning }]}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                                <Feather name="file-text" size={20} color={colors.warning} />
+                                <View style={{ flex: 1 }}>
+                                    <Text style={{ fontSize: 13, fontWeight: '900', color: colors.warning }}>
+                                        BORRADOR AUTOMÁTICO LISTO ({borradorPendiente.mesAnio.toUpperCase()})
+                                    </Text>
+                                    <Text style={{ fontSize: 11, color: colors.text, marginTop: 2 }}>
+                                        Aún no se ha aplicado a los balances. Revisa los montos, adjunta las facturas y confirma para publicar.
+                                    </Text>
+                                </View>
+                            </View>
+                            <TouchableOpacity
+                                style={[styles.publishDraftBtn, { backgroundColor: colors.warning }]}
+                                onPress={() => abrirModalConMesExistente(borradorPendiente, 'PUBLICAR_BORRADOR')}
+                            >
+                                <Feather name="check-circle" size={14} color="#FFFFFF" />
+                                <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>
+                                    Revisar y Publicar
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
+                    )}
+
                     <View style={[styles.controlCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                         <View style={[styles.controlsRow, isDesktop && styles.controlsRowDesktop]}>
                             <View style={{ flex: 1 }}>
@@ -904,11 +983,16 @@ export default function FacturacionScreen() {
 
                             <View style={styles.actionButtonsGroup}>
                                 <TouchableOpacity
-                                    style={[styles.btnPrimaryBlue, { backgroundColor: colors.primary }]}
+                                    style={[
+                                        styles.btnPrimaryBlue,
+                                        { backgroundColor: esPeriodoBorrador && tieneMesEscrito ? colors.warning : colors.primary },
+                                    ]}
                                     onPress={handleAccionPrincipal}
                                 >
                                     <Feather name={tieneMesEscrito ? 'refresh-cw' : 'plus-circle'} size={15} color="#FFFFFF" />
-                                    <Text style={styles.btnPrimaryText}>{tieneMesEscrito ? 'Actualizar' : 'Registrar'}</Text>
+                                    <Text style={styles.btnPrimaryText}>
+                                        {tieneMesEscrito ? (esPeriodoBorrador ? 'Publicar' : 'Actualizar') : 'Registrar'}
+                                    </Text>
                                 </TouchableOpacity>
 
                                 <TouchableOpacity
@@ -932,12 +1016,14 @@ export default function FacturacionScreen() {
                         <View style={styles.monthPillsRow}>
                             {historialMeses.map((m) => {
                                 const activo = tieneMesEscrito && m.mesAnio.toLowerCase() === mesActualObj?.mesAnio.toLowerCase();
+                                const esDraft = m.estado === 'BORRADOR';
                                 return (
                                     <TouchableOpacity
                                         key={m.id ?? m.mesAnio}
                                         style={[
                                             styles.monthChip,
                                             { backgroundColor: colors.inputBg, borderColor: colors.border },
+                                            esDraft && { backgroundColor: colors.warningBg, borderColor: colors.warning },
                                             activo && { backgroundColor: colors.primarySoft, borderColor: colors.primary },
                                         ]}
                                         onPress={() =>
@@ -947,11 +1033,11 @@ export default function FacturacionScreen() {
                                         <Text
                                             style={[
                                                 styles.monthChipText,
-                                                { color: colors.subText },
+                                                { color: esDraft ? colors.warning : colors.subText },
                                                 activo && { color: colors.primary, fontWeight: '800' },
                                             ]}
                                         >
-                                            {m.mesAnio.toUpperCase()}
+                                            {esDraft ? '📝 ' : ''}{m.mesAnio.toUpperCase()}
                                         </Text>
                                     </TouchableOpacity>
                                 );
@@ -963,11 +1049,18 @@ export default function FacturacionScreen() {
                         <View style={[styles.tableCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                             <View style={styles.tableCardTopHeader}>
                                 <View>
-                                    <Text style={[styles.cardTitle, { color: colors.text }]}>
-                                        Mes: {mesActualObj.mesAnio.toUpperCase()}
-                                    </Text>
+                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                        <Text style={[styles.cardTitle, { color: colors.text }]}>
+                                            Mes: {mesActualObj.mesAnio.toUpperCase()}
+                                        </Text>
+                                        {esPeriodoBorrador && (
+                                            <View style={[styles.badgeInfo, { backgroundColor: colors.warningBg }]}>
+                                                <Text style={[styles.badgeInfoText, { color: colors.warning }]}>BORRADOR</Text>
+                                            </View>
+                                        )}
+                                    </View>
                                     <Text style={[styles.cardSubtitle, { color: colors.subText }]}>
-                                        Desglose de cuotas y balance por apartamento
+                                        Desglose de cuotas (respeta cuotas base personalizadas) y balance por apartamento
                                     </Text>
                                 </View>
                                 <View style={[styles.badgeInfo, { backgroundColor: colors.primarySoft }]}>
@@ -1001,8 +1094,15 @@ export default function FacturacionScreen() {
                                                 <Text style={[styles.aptoBadgeText, { color: colors.primary }]}>{f.apto}</Text>
                                             </View>
                                         </View>
-                                        <Text style={[styles.tdRight, { flex: 1.1, color: colors.text }]} numberOfLines={1}>
+                                        <Text
+                                            style={[
+                                                styles.tdRight,
+                                                { flex: 1.1, color: f.tieneCuotaPersonalizada ? colors.primary : colors.text },
+                                            ]}
+                                            numberOfLines={1}
+                                        >
                                             RD$ {f.cuotaMensual.toLocaleString('en-US', { minimumFractionDigits: 0 })}
+                                            {f.tieneCuotaPersonalizada ? '*' : ''}
                                         </Text>
                                         <Text
                                             style={[styles.tdDesc, { flex: 1.4, paddingLeft: 10, color: colors.subText }]}
@@ -1163,13 +1263,23 @@ export default function FacturacionScreen() {
                         <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
                             <View style={styles.modalHeaderRow}>
                                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                                    <View style={[styles.iconSoftBlue, { backgroundColor: colors.primarySoft }]}>
-                                        <Feather name={modoModal === 'ACTUALIZAR' ? 'edit-3' : 'file-plus'} size={18} color={colors.primary} />
+                                    <View style={[styles.iconSoftBlue, { backgroundColor: modoModal === 'PUBLICAR_BORRADOR' ? colors.warningBg : colors.primarySoft }]}>
+                                        <Feather
+                                            name={modoModal === 'PUBLICAR_BORRADOR' ? 'send' : modoModal === 'ACTUALIZAR' ? 'edit-3' : 'file-plus'}
+                                            size={18}
+                                            color={modoModal === 'PUBLICAR_BORRADOR' ? colors.warning : colors.primary}
+                                        />
                                     </View>
                                     <View>
-                                        <Text style={[styles.modalTitle, { color: colors.text }]}>Registro Financiero</Text>
+                                        <Text style={[styles.modalTitle, { color: colors.text }]}>
+                                            {modoModal === 'PUBLICAR_BORRADOR' ? 'Publicar Borrador Mensual' : 'Registro Financiero'}
+                                        </Text>
                                         <Text style={[styles.modalSubtitle, { color: colors.subText }]}>
-                                            {modoModal === 'ACTUALIZAR' ? `Actualizando: ${cuotaDelMes.toUpperCase()}` : 'Registrar nueva cuota'}
+                                            {modoModal === 'PUBLICAR_BORRADOR'
+                                                ? `Confirmando emisión de ${cuotaDelMes.toUpperCase()}`
+                                                : modoModal === 'ACTUALIZAR'
+                                                    ? `Actualizando: ${cuotaDelMes.toUpperCase()}`
+                                                    : 'Registrar nueva cuota'}
                                         </Text>
                                     </View>
                                 </View>
@@ -1184,21 +1294,20 @@ export default function FacturacionScreen() {
                                         styles.modalDropdownBox,
                                         { backgroundColor: colors.inputBg, borderColor: colors.border },
                                         dropdownAbierto && modoModal === 'REGISTRAR' && styles.modalDropdownBoxOpen,
-                                        modoModal === 'ACTUALIZAR' && { backgroundColor: colors.inputBg },
                                     ]}
                                     onPress={() => setDropdownAbierto(!dropdownAbierto)}
-                                    disabled={modoModal === 'ACTUALIZAR'}
+                                    disabled={modoModal !== 'REGISTRAR'}
                                 >
                                     <Text
                                         style={[
                                             styles.modalDropdownText,
                                             { color: colors.text },
-                                            (!cuotaDelMes || modoModal === 'ACTUALIZAR') && { color: colors.subText },
+                                            (!cuotaDelMes || modoModal !== 'REGISTRAR') && { color: colors.subText },
                                         ]}
                                     >
                                         {cuotaDelMes ? cuotaDelMes.toUpperCase() : 'Cuota del mes'}
                                     </Text>
-                                    {modoModal === 'ACTUALIZAR' ? (
+                                    {modoModal !== 'REGISTRAR' ? (
                                         <Feather name="lock" size={14} color={colors.subText} />
                                     ) : (
                                         <Ionicons name="caret-down" size={16} color={colors.subText} />
@@ -1232,13 +1341,13 @@ export default function FacturacionScreen() {
                                 )}
                             </View>
                             <Text style={[styles.modalHelperText, { color: colors.subText }]}>
-                                {modoModal === 'ACTUALIZAR' ? 'El periodo no puede ser modificado' : 'Selecciona desde la lista'}
+                                {modoModal !== 'REGISTRAR' ? 'El periodo no puede ser modificado' : 'Selecciona desde la lista'}
                             </Text>
 
                             <View style={[styles.modalInputContainer, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
                                 <TextInput
                                     style={[styles.modalTextInput, { color: colors.text }]}
-                                    placeholder="Monto de la cuota"
+                                    placeholder="Monto de la cuota general"
                                     placeholderTextColor={colors.subText}
                                     keyboardType="numeric"
                                     value={montoCuota}
@@ -1317,7 +1426,7 @@ export default function FacturacionScreen() {
                             <View style={[styles.modalInputContainer, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
                                 <TextInput
                                     style={[styles.modalTextInput, { color: colors.text }]}
-                                    placeholder="Monto final"
+                                    placeholder="Monto final (las unidades con cuota base usan la suya)"
                                     placeholderTextColor={colors.subText}
                                     keyboardType="numeric"
                                     value={montoFinal}
@@ -1370,12 +1479,20 @@ export default function FacturacionScreen() {
 
                             <View style={styles.modalBottomButtonsRow}>
                                 <TouchableOpacity
-                                    style={[styles.modalSaveBtn, { backgroundColor: colors.primary }, guardandoModal && { opacity: 0.7 }]}
+                                    style={[
+                                        styles.modalSaveBtn,
+                                        { backgroundColor: modoModal === 'PUBLICAR_BORRADOR' ? colors.success : colors.primary },
+                                        guardandoModal && { opacity: 0.7 },
+                                    ]}
                                     onPress={() => void guardarRegistroModal()}
                                     disabled={guardandoModal}
                                 >
                                     <Text style={styles.modalSaveBtnText}>
-                                        {guardandoModal ? 'Guardando...' : 'Guardar Registro'}
+                                        {guardandoModal
+                                            ? 'Procesando...'
+                                            : modoModal === 'PUBLICAR_BORRADOR'
+                                                ? 'Confirmar y Publicar'
+                                                : 'Guardar Registro'}
                                     </Text>
                                 </TouchableOpacity>
                                 <TouchableOpacity
@@ -1402,6 +1519,8 @@ const styles = StyleSheet.create({
     switchTabsRow: { flexDirection: 'row', padding: 4, borderRadius: 12, borderWidth: 1, gap: 4 },
     switchTabBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 9 },
     switchTabText: { fontSize: 11, fontWeight: '700' },
+    draftBanner: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 14, borderRadius: 14, borderWidth: 1 },
+    publishDraftBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 10 },
     controlCard: { borderRadius: 16, padding: 14, borderWidth: 1 },
     controlsRow: { gap: 10 },
     controlsRowDesktop: { flexDirection: 'row', alignItems: 'flex-end' },
@@ -1437,7 +1556,6 @@ const styles = StyleSheet.create({
     tdRightBold: { fontSize: 11, fontWeight: '800', textAlign: 'right' },
     gasPriceBox: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, borderWidth: 1 },
     gasPriceLabel: { fontSize: 12, fontWeight: '800' },
-    // CORREGIDO PARA ANDROID: Altura 36, paddingVertical 0 e includeFontPadding false
     gasPriceInput: {
         borderWidth: 1,
         borderRadius: 6,

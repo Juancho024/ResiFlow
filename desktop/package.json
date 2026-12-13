@@ -1,0 +1,63 @@
+{
+  "name": "resiflow-desktop",
+  "version": "5.4.0",
+  "description": "ResiFlow - Sistema de Gestión Residencial (Escritorio)",
+  "author": "JR Technology CORP",
+  "main": "main.js",
+  "scripts": {
+    "sync": "node sync-web.js",
+    "start": "electron .",
+    "dev": "node sync-web.js && electron .",
+    "build:win": "node sync-web.js && electron-builder --win",
+    "build:portable": "node sync-web.js && electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.jrdev.resiflow",
+    "productName": "ResiFlow",
+    "copyright": "Copyright © 2026 JR Technology CORP",
+    "directories": {
+      "output": "dist-exe"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "icon.png",
+      "web-dist/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ResiFlow",
+      "installerLanguages": [
+        "es_ES"
+      ],
+      "language": "1034"
+    }
+  },
+  "allowScripts": {
+    "electron@35.0.0": true,
+    "electron-winstaller@5.4.0": true
+  },
+  "dependencies": {
+    "expo": "~57.0.28",
+    "react": "19.2.3",
+    "react-native": "0.86.3"
+  }
+}

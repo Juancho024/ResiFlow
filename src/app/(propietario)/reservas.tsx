@@ -14,11 +14,13 @@ import {
     Keyboard,
     useWindowDimensions,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { SessionStore, ResiAlert } from '../(auth)/login';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
+import { QrScannerModal } from '../components/QrScannerModal';
 
 const API_BASE = 'https://www.jrtechnology.duckdns.org/systemmanager/api';
 
@@ -55,6 +57,7 @@ const formatearFechaHora = (iso: string) => {
 };
 
 export default function ReservasQrScreen() {
+    const router = useRouter();
     const { width } = useWindowDimensions();
     const isDesktop = width >= 900;
     const { colors } = useAppTheme();
@@ -71,6 +74,10 @@ export default function ReservasQrScreen() {
     const [cargando, setCargando] = useState(false);
     const [guardando, setGuardando] = useState(false);
     const [accesos, setAccesos] = useState<AccesoQrItem[]>([]);
+
+    // Escáner QR con cámara
+    const [escanerAbierto, setEscanerAbierto] = useState(false);
+    const [validandoQr, setValidandoQr] = useState(false);
 
     // Estados Modales Nativos de Fecha y Hora
     const [modalFecha, setModalFecha] = useState<{ visible: boolean; target: 'RESERVA' | 'CHECKIN' | 'CHECKOUT' }>({
@@ -101,7 +108,7 @@ export default function ReservasQrScreen() {
         return manana.toISOString().split('T')[0];
     });
     const [checkOutHora, setCheckOutHora] = useState('11:00');
-    const [personasAirbnb, setPersonasAirbnb] = useState('2');
+    const [personasAirbnb] = useState('2');
 
     // Modal Visor QR y Validador Lector
     const [paseSeleccionado, setPaseSeleccionado] = useState<AccesoQrItem | null>(null);
@@ -113,7 +120,6 @@ export default function ReservasQrScreen() {
         void cargarAccesos();
     }, [idResidencial]);
 
-    // Escucha la apertura/cierre del teclado para dar espacio de scroll en móvil
     useEffect(() => {
         if (Platform.OS === 'web') return;
         const showSub = Keyboard.addListener(
@@ -130,7 +136,6 @@ export default function ReservasQrScreen() {
         };
     }, []);
 
-    // Desplaza suavemente el formulario hacia arriba cuando se toca un campo inferior en móvil
     const enfocarInputInferior = () => {
         if (Platform.OS === 'web' || isDesktop) return;
         setTimeout(() => {
@@ -141,7 +146,10 @@ export default function ReservasQrScreen() {
     const cargarAccesos = async () => {
         setCargando(true);
         try {
-            const res = await fetch(`${API_BASE}/accesos-qr?idResidencial=${idResidencial}`);
+            const res = await fetch(`${API_BASE}/accesos-qr?idResidencial=${idResidencial}`, {
+                headers: SessionStore.getAuthHeaders(),
+            });
+            if (SessionStore.handleUnauthorized(res.status, router)) return;
             if (res.ok) {
                 const data = await res.json();
                 setAccesos(data);
@@ -153,7 +161,6 @@ export default function ReservasQrScreen() {
         }
     };
 
-    // Filtramos las reservas activas de la fecha elegida para mostrar disponibilidad en vivo
     const reservasDelDiaSeleccionado = useMemo(() => {
         return accesos.filter(
             (a) =>
@@ -171,9 +178,6 @@ export default function ReservasQrScreen() {
         );
     }, [accesos, esAdmin, miApto, session]);
 
-    // =========================================================================
-    // GENERADORES INTELIGENTES DE FECHA Y HORA (CON BLOQUEO POR BD)
-    // =========================================================================
     const generarProximosDias = () => {
         const dias = [];
         const hoy = new Date();
@@ -260,11 +264,12 @@ export default function ReservasQrScreen() {
 
             const res = await fetch(`${API_BASE}/accesos-qr`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: SessionStore.getAuthHeaders(true),
                 body: JSON.stringify(payload),
             });
+            if (SessionStore.handleUnauthorized(res.status, router)) return;
 
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (res.ok) {
                 await cargarAccesos();
                 setPaseSeleccionado(data);
@@ -273,7 +278,7 @@ export default function ReservasQrScreen() {
                     `Se generó tu código QR de acceso para ${areaSeleccionada} el ${fechaReserva}.`
                 );
             } else {
-                ResiAlert.error('Horario No Disponible', data.mensaje || 'No se pudo completar la reserva.');
+                ResiAlert.error('Horario No Disponible', data?.mensaje || data?.message || 'No se pudo completar la reserva.');
             }
         } catch (e) {
             ResiAlert.error('Error de Conexión', 'No se pudo conectar con el servidor.');
@@ -314,11 +319,12 @@ export default function ReservasQrScreen() {
 
             const res = await fetch(`${API_BASE}/accesos-qr`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: SessionStore.getAuthHeaders(true),
                 body: JSON.stringify(payload),
             });
+            if (SessionStore.handleUnauthorized(res.status, router)) return;
 
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (res.ok) {
                 setHuespedNombre('');
                 setHuespedDoc('');
@@ -329,7 +335,7 @@ export default function ReservasQrScreen() {
                     `El QR de ${payload.nombreInvitado} estará activo únicamente desde el ${checkInFecha} (${checkInHora}) hasta el ${checkOutFecha} (${checkOutHora}).`
                 );
             } else {
-                ResiAlert.error('Error en Fechas', data.mensaje || 'Verifica que el Check-Out sea posterior al Check-In.');
+                ResiAlert.error('Error en Fechas', data?.mensaje || data?.message || 'Verifica que el Check-Out sea posterior al Check-In.');
             }
         } catch (e) {
             ResiAlert.error('Error de Red', 'No se pudo generar el pase QR.');
@@ -346,11 +352,18 @@ export default function ReservasQrScreen() {
             peligro: true,
             onConfirm: async () => {
                 try {
-                    const res = await fetch(`${API_BASE}/accesos-qr/${item.id}/cancelar`, { method: 'PUT' });
+                    const res = await fetch(`${API_BASE}/accesos-qr/${item.id}/cancelar`, {
+                        method: 'PUT',
+                        headers: SessionStore.getAuthHeaders(),
+                    });
+                    if (SessionStore.handleUnauthorized(res.status, router)) return;
                     if (res.ok) {
                         await cargarAccesos();
                         setPaseSeleccionado(null);
                         ResiAlert.toast('Código QR desactivado permanentemente', 'INFO');
+                    } else {
+                        const errData = await res.json().catch(() => null);
+                        ResiAlert.error('Error', errData?.message || 'No se pudo cancelar el pase.');
                     }
                 } catch (e) {
                     ResiAlert.error('Error', 'No se pudo cancelar el pase.');
@@ -359,23 +372,56 @@ export default function ReservasQrScreen() {
         });
     };
 
-    const validarQrEnServidor = async () => {
-        if (!tokenValidarInput.trim()) return;
+    const abrirCamaraDesdeValidador = () => {
+        setModalValidadorVisible(false);
+        setTimeout(() => {
+            setEscanerAbierto(true);
+        }, 180);
+    };
+
+    const validarQrEnServidor = async (codigoOverride?: string) => {
+        const tokenAValidar = (codigoOverride ?? tokenValidarInput).trim();
+        if (!tokenAValidar) return;
+
+        setValidandoQr(true);
         try {
             const res = await fetch(`${API_BASE}/accesos-qr/validar`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: SessionStore.getAuthHeaders(true),
                 body: JSON.stringify({
-                    tokenQr: tokenValidarInput.trim(),
+                    tokenQr: tokenAValidar,
                     idResidencial,
                 }),
             });
-            const data = await res.json();
-            setResultadoValidacion(data);
+            const data = await res.json().catch(() => null);
+
+            // Solo cerramos sesión si el 401 vino del filtro JWT (no trae campo "acceso")
+            if (res.status === 401 && data?.acceso === undefined) {
+                SessionStore.handleUnauthorized(res.status, router);
+                return;
+            }
+
+            setResultadoValidacion(
+                data || {
+                    acceso: false,
+                    motivo: 'Código QR inválido o no reconocido.',
+                }
+            );
             await cargarAccesos();
         } catch (e) {
             ResiAlert.error('Error', 'Fallo al verificar con el servidor de puertas.');
+        } finally {
+            setValidandoQr(false);
         }
+    };
+
+    const handleQrEscaneado = (codigo: string) => {
+        setTokenValidarInput(codigo);
+        setResultadoValidacion(null);
+        setTimeout(() => {
+            setModalValidadorVisible(true);
+            void validarQrEnServidor(codigo);
+        }, 180);
     };
 
     const compartirPasePDF = async (pase: AccesoQrItem) => {
@@ -458,7 +504,6 @@ export default function ReservasQrScreen() {
                 style={[styles.container, { backgroundColor: colors.bg }]}
                 contentContainerStyle={[
                     styles.content,
-                    // Cuando el teclado se abre en móvil, añadimos espacio extra abajo para poder deslizar libremente
                     tecladoAbierto && { paddingBottom: 320 },
                 ]}
                 keyboardShouldPersistTaps="handled"
@@ -466,7 +511,7 @@ export default function ReservasQrScreen() {
             >
                 {/* CABECERA */}
                 <View style={styles.headerRow}>
-                    <View style={{ flex: 1 }}>
+                    <View style={{ flex: 1, minWidth: 220 }}>
                         <Text style={[styles.pageTitle, { color: colors.text }]}>
                             Reservas & Accesos Inteligentes QR
                         </Text>
@@ -476,17 +521,31 @@ export default function ReservasQrScreen() {
                     </View>
 
                     {esAdmin && (
-                        <TouchableOpacity
-                            style={[styles.scannerBtn, { backgroundColor: '#1E1B4B' }]}
-                            onPress={() => {
-                                setResultadoValidacion(null);
-                                setTokenValidarInput('');
-                                setModalValidadorVisible(true);
-                            }}
-                        >
-                            <MaterialCommunityIcons name="qrcode-scan" size={18} color="#4ADE80" />
-                            <Text style={styles.scannerBtnText}>Probar Lector de Puerta</Text>
-                        </TouchableOpacity>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                            <TouchableOpacity
+                                style={[styles.scannerBtn, { backgroundColor: '#1E1B4B' }]}
+                                onPress={() => {
+                                    setResultadoValidacion(null);
+                                    setTokenValidarInput('');
+                                    setEscanerAbierto(true);
+                                }}
+                            >
+                                <Feather name="camera" size={16} color="#4ADE80" />
+                                <Text style={styles.scannerBtnText}>Escanear QR</Text>
+                            </TouchableOpacity>
+
+                            <TouchableOpacity
+                                style={[styles.scannerBtn, { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }]}
+                                onPress={() => {
+                                    setResultadoValidacion(null);
+                                    setTokenValidarInput('');
+                                    setModalValidadorVisible(true);
+                                }}
+                            >
+                                <MaterialCommunityIcons name="qrcode-scan" size={17} color={colors.primary} />
+                                <Text style={[styles.scannerBtnText, { color: colors.text }]}>Validar Código</Text>
+                            </TouchableOpacity>
+                        </View>
                     )}
                 </View>
 
@@ -530,7 +589,6 @@ export default function ReservasQrScreen() {
                 {/* CONTENIDO SEGÚN PESTAÑA */}
                 {pestana === 'AREAS' && (
                     <View style={[styles.mainGrid, isDesktop && { flexDirection: 'row', alignItems: 'flex-start' }]}>
-                        {/* Selección de Área Común */}
                         <View
                             style={[
                                 styles.card,
@@ -570,7 +628,6 @@ export default function ReservasQrScreen() {
                             </View>
                         </View>
 
-                        {/* Calendario y Horario */}
                         <View
                             style={[
                                 styles.card,
@@ -611,7 +668,6 @@ export default function ReservasQrScreen() {
                                 </TouchableOpacity>
                             </View>
 
-                            {/* Estado de disponibilidad en tiempo real */}
                             <View
                                 style={[
                                     styles.availabilityBanner,
@@ -640,7 +696,7 @@ export default function ReservasQrScreen() {
                                     </Text>
                                     {reservasDelDiaSeleccionado.map((r) => (
                                         <Text key={r.id} style={{ fontSize: 11, color: colors.text, marginTop: 2 }}>
-                                            • De {r.fechaInicio.substring(11, 16)} a {r.fechaFin.substring(11, 16)} (Apto {r.apto})
+                                            - De {r.fechaInicio.substring(11, 16)} a {r.fechaFin.substring(11, 16)} (Apto {r.apto})
                                         </Text>
                                     ))}
                                 </View>
@@ -950,7 +1006,7 @@ export default function ReservasQrScreen() {
                     </View>
                 )}
 
-                {/* MODAL DEL PASE QR DIGITAL PARA MOSTRAR O ENVIAR AL HUÉSPED */}
+                {/* MODAL DEL PASE QR DIGITAL */}
                 <Modal
                     visible={paseSeleccionado !== null}
                     transparent
@@ -1027,7 +1083,7 @@ export default function ReservasQrScreen() {
                     </View>
                 </Modal>
 
-                {/* MODAL SIMULADOR DE LECTOR DE PUERTA (SOLO ADMIN) */}
+                {/* MODAL VALIDADOR / ESCÁNER DE PUERTA (SOLO ADMIN) */}
                 <Modal
                     visible={modalValidadorVisible}
                     transparent
@@ -1038,7 +1094,7 @@ export default function ReservasQrScreen() {
                         style={styles.modalBackdrop}
                         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
                     >
-                        <View style={[styles.ticketModal, { backgroundColor: colors.card, padding: 22 }]}>
+                        <View style={[styles.ticketModal, { backgroundColor: colors.card, borderColor: colors.border, padding: 22 }]}>
                             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                                 <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
                                     Escáner / Validador de Puerta
@@ -1048,24 +1104,43 @@ export default function ReservasQrScreen() {
                                 </TouchableOpacity>
                             </View>
                             <Text style={{ fontSize: 12, color: colors.subText, marginBottom: 12 }}>
-                                Pega o escanea con lector USB/Óptico el código del QR para verificar si tiene permiso de abrir la puerta en este instante:
+                                Escanea con la cámara o pega el código QR para verificar si tiene permiso de acceso en este instante:
                             </Text>
 
-                            <TextInput
-                                style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
-                                value={tokenValidarInput}
-                                onChangeText={setTokenValidarInput}
-                                placeholder="Ej: RF-AIRBNB-2-A8F920..."
-                                placeholderTextColor={colors.subText}
-                                autoCapitalize="characters"
-                            />
+                            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                                <TextInput
+                                    style={[
+                                        styles.input,
+                                        { flex: 1, backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text },
+                                    ]}
+                                    value={tokenValidarInput}
+                                    onChangeText={setTokenValidarInput}
+                                    placeholder="Ej: RF-AIRBNB-2-A8F920..."
+                                    placeholderTextColor={colors.subText}
+                                    autoCapitalize="characters"
+                                    onSubmitEditing={() => void validarQrEnServidor()}
+                                />
+                                <TouchableOpacity
+                                    style={[styles.cameraIconBtn, { backgroundColor: '#1E1B4B' }]}
+                                    onPress={abrirCamaraDesdeValidador}
+                                >
+                                    <Feather name="camera" size={18} color="#4ADE80" />
+                                </TouchableOpacity>
+                            </View>
 
                             <TouchableOpacity
-                                style={[styles.primaryBtn, { backgroundColor: colors.primary, marginTop: 10 }]}
+                                style={[styles.primaryBtn, { backgroundColor: colors.primary, marginTop: 12 }, validandoQr && { opacity: 0.7 }]}
+                                disabled={validandoQr}
                                 onPress={() => void validarQrEnServidor()}
                             >
-                                <Feather name="check-circle" size={18} color="#FFF" />
-                                <Text style={styles.primaryBtnText}>Verificar Acceso Ahora</Text>
+                                {validandoQr ? (
+                                    <ActivityIndicator size="small" color="#FFFFFF" />
+                                ) : (
+                                    <Feather name="check-circle" size={18} color="#FFF" />
+                                )}
+                                <Text style={styles.primaryBtnText}>
+                                    {validandoQr ? 'Verificando...' : 'Verificar Acceso Ahora'}
+                                </Text>
                             </TouchableOpacity>
 
                             {resultadoValidacion && (
@@ -1182,6 +1257,13 @@ export default function ReservasQrScreen() {
                     </View>
                 </Modal>
             </ScrollView>
+
+            {/* MODAL DE CÁMARA QR REAL */}
+            <QrScannerModal
+                visible={escanerAbierto}
+                onClose={() => setEscanerAbierto(false)}
+                onScanned={handleQrEscaneado}
+            />
         </KeyboardAvoidingView>
     );
 }
@@ -1194,6 +1276,7 @@ const styles = StyleSheet.create({
     pageSub: { fontSize: 13, marginTop: 2 },
     scannerBtn: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12 },
     scannerBtnText: { color: '#FFF', fontSize: 12, fontWeight: '800' },
+    cameraIconBtn: { width: 44, height: 42, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
     tabsBar: { flexDirection: 'row', flexWrap: 'wrap', padding: 5, borderRadius: 14, borderWidth: 1, gap: 6 },
     tabPill: { flex: 1, minWidth: 110, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 10, borderRadius: 10 },
     tabPillText: { fontSize: 12, fontWeight: '800' },

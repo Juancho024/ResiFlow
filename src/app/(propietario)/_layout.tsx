@@ -20,8 +20,6 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import * as Notifications from 'expo-notifications';
-import * as Device from 'expo-device';
-import AsyncStorage from "@react-native-async-storage/async-storage";
 
 const API_BASE = 'https://www.jrtechnology.duckdns.org/systemmanager/api';
 
@@ -45,8 +43,7 @@ export default function PropietarioLayout() {
     const { colors } = useAppTheme();
 
     const [session, setSession] = useState<UserSession | null>(() => SessionStore.getSession());
-    const idResidencial = session?.idResidencial || 1;
-    const [nombreResidencial, setNombreResidencial] = useState('Residencial Santos I');
+    const [nombreResidencial, setNombreResidencial] = useState('Residencial');
     const [torreReal, setTorreReal] = useState('Torre A');
     const [aptoReal, setAptoReal] = useState('A-1');
 
@@ -55,12 +52,16 @@ export default function PropietarioLayout() {
 
     useEffect(() => {
         const current = SessionStore.getSession();
-        if (!current) {
+        if (!current || !current.token) {
             router.replace('/(auth)/login');
             return;
         }
         if (current.rol === 'ADMIN') {
             router.replace('/(admin)/dashboard');
+            return;
+        }
+        if (current.rol === 'SEGURIDAD') {
+            router.replace('/(seguridad)' as any);
             return;
         }
         if (current.rol === 'EMPRESA') {
@@ -70,15 +71,15 @@ export default function PropietarioLayout() {
         setSession(current);
         const aptoLimpio = current.unidad?.replace('Apto. ', '').trim() || 'A-1';
         setAptoReal(aptoLimpio);
-        setTorreReal(aptoLimpio.toUpperCase().startsWith('B') ? 'Torre B' : 'Torre A');
+        const prefijoLetra = aptoLimpio.match(/^([A-Za-z]+)/)?.[1]?.toUpperCase() || 'A';
+        setTorreReal(`Torre ${prefijoLetra}`);
+        if (current.torre) setNombreResidencial(current.torre);
 
         void cargarDatosContexto(current, aptoLimpio);
-        void cargarNotificaciones(current.id);
-        void registrarPushNotifications(current.id);
 
         const subscription = Notifications.addNotificationReceivedListener((notification) => {
-            void cargarNotificaciones(current.id);
-            ResiAlert.toast('🔔 ' + notification.request.content.title, 'INFO');
+            void cargarNotificaciones(current.id, current.idResidencial);
+            ResiAlert.toast('🔔 ' + (notification.request.content.title || 'Nueva notificación'), 'INFO');
         });
 
         const responseSubscription = Notifications.addNotificationResponseReceivedListener((response) => {
@@ -90,48 +91,32 @@ export default function PropietarioLayout() {
             subscription.remove();
             responseSubscription.remove();
         };
+    }, []);
+
+    useEffect(() => {
+        const current = SessionStore.getSession();
+        if (current && (current.rol === 'PROPIETARIO' || current.rol === 'INQUILINO') && current.token) {
+            void cargarNotificaciones(current.id, current.idResidencial);
+        }
     }, [pathname]);
 
-    const registrarPushNotifications = async (idUsuario: number) => {
-        if (Device.isDevice) {
-            const { status: existingStatus } = await Notifications.getPermissionsAsync();
-            let finalStatus = existingStatus;
-            if (existingStatus !== 'granted') {
-                const { status } = await Notifications.requestPermissionsAsync();
-                finalStatus = status;
-            }
-            if (finalStatus !== 'granted') {
-                console.log('Permiso denegado para notificaciones push');
-                return;
-            }
-
-            try {
-                const tokenData = await Notifications.getExpoPushTokenAsync({
-                    projectId: 'b05bb0a8-2ac2-4c73-a07e-b929289fee5b',
-                });
-                const token = tokenData.data;
-
-                console.log('Token de Expo generado para este celular:', token);
-
-                await fetch(`${API_BASE}/usuarios/${idUsuario}/token-push`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ pushToken: token }),
-                });
-            } catch (error) {
-                console.error('Error al registrar el token de notificaciones:', error);
-            }
-        } else {
-            console.log('Las notificaciones Push reales solo funcionan en un celular físico, no en emuladores web.');
-        }
-    };
-
     const cargarDatosContexto = async (user: UserSession, aptoStr: string) => {
+        const resId = user.idResidencial || 1;
+        const esInq = user.rol === 'INQUILINO';
         try {
             const [resCondo, resProps] = await Promise.all([
-                fetch(`${API_BASE}/residencial?idResidencial=${idResidencial}`).catch(() => null),
-                fetch(`${API_BASE}/propietarios?idResidencial=${idResidencial}`).catch(() => null),
+                fetch(`${API_BASE}/residencial?idResidencial=${resId}`, {
+                    headers: SessionStore.getAuthHeaders(),
+                }).catch(() => null),
+                esInq
+                    ? Promise.resolve(null)
+                    : fetch(`${API_BASE}/propietarios?idResidencial=${resId}`, {
+                        headers: SessionStore.getAuthHeaders(),
+                    }).catch(() => null),
             ]);
+
+            if (resCondo && SessionStore.handleUnauthorized(resCondo.status, router)) return;
+            if (resProps && SessionStore.handleUnauthorized(resProps.status, router)) return;
 
             if (resCondo?.ok) {
                 const data = await resCondo.json();
@@ -139,7 +124,7 @@ export default function PropietarioLayout() {
                 if (obj?.nombre) setNombreResidencial(obj.nombre);
             }
 
-            if (resProps?.ok) {
+            if (!esInq && resProps?.ok) {
                 const lista = await resProps.json();
                 const miProp = lista.find(
                     (p: any) =>
@@ -151,38 +136,29 @@ export default function PropietarioLayout() {
                 if (miProp) {
                     const aptoBD = miProp.apto || miProp.numApto || aptoStr;
                     setAptoReal(aptoBD);
-                    setTorreReal(miProp.torre || (aptoBD.toUpperCase().startsWith('B') ? 'Torre B' : 'Torre A'));
+                    const prefijo = aptoBD.match(/^([A-Za-z]+)/)?.[1]?.toUpperCase() || 'A';
+                    setTorreReal(miProp.torre || `Torre ${prefijo}`);
                 }
             }
         } catch (error) {
-            console.warn('Modo local activo en layout propietario');
+            console.warn('Modo local activo en layout residente');
         }
     };
 
-    const cargarNotificaciones = async (idUsuario: number) => {
+    const cargarNotificaciones = async (idUsuario: number, resId: number) => {
         try {
-            const [resPersonales, resGenerales, vistasRaw] = await Promise.all([
-                fetch(`${API_BASE}/notificaciones/usuario/${idUsuario}?idResidencial=${idResidencial}`).catch(() => null),
-                fetch(`${API_BASE}/notificaciones/admin?idResidencial=${idResidencial}`).catch(() => null),
-                AsyncStorage.getItem(`resiflow_notifs_ocultas_${idUsuario}`).catch(() => null),
-            ]);
-
-            const idsOcultos: number[] = vistasRaw ? JSON.parse(vistasRaw) : [];
-
-            const personales = resPersonales?.ok ? await resPersonales.json() : [];
-            const generalesRaw = resGenerales?.ok ? await resGenerales.json() : [];
-
-            // Filtramos las generales para traer solo avisos/cobros del Admin
-            // (ignorando notificaciones internas del admin como 'PAGO' por validar de otros vecinos)
-            const generalesDelAdmin = generalesRaw.filter(
-                (n: any) =>
-                    n.tipo !== 'SISTEMA' &&
-                    !idsOcultos.includes(n.id)
+            const resPersonales = await fetch(
+                `${API_BASE}/notificaciones/usuario/${idUsuario}?idResidencial=${resId}`,
+                { headers: SessionStore.getAuthHeaders() }
             );
-
-            // Unimos ambas listas y las ordenamos de la más reciente a la más antigua
-            const todas = [...personales, ...generalesDelAdmin].sort((a, b) => b.id - a.id);
-            setNotificaciones(todas);
+            if (SessionStore.handleUnauthorized(resPersonales.status, router)) return;
+            if (resPersonales.ok) {
+                const personales = await resPersonales.json();
+                const ordenadas = Array.isArray(personales)
+                    ? personales.slice().sort((a: any, b: any) => b.id - a.id)
+                    : [];
+                setNotificaciones(ordenadas);
+            }
         } catch (error) {
             console.log('Error cargando notificaciones de la BD');
         }
@@ -190,7 +166,11 @@ export default function PropietarioLayout() {
 
     const eliminarNotificacion = async (idNotificacion: number, ruta: string) => {
         try {
-            await fetch(`${API_BASE}/notificaciones/${idNotificacion}`, { method: 'DELETE' });
+            const res = await fetch(`${API_BASE}/notificaciones/${idNotificacion}`, {
+                method: 'DELETE',
+                headers: SessionStore.getAuthHeaders(),
+            });
+            if (SessionStore.handleUnauthorized(res.status, router)) return;
             setNotifOpen(false);
             setNotificaciones((prev) => prev.filter((n) => n.id !== idNotificacion));
             if (ruta) router.push(ruta as any);
@@ -199,6 +179,9 @@ export default function PropietarioLayout() {
         }
     };
 
+    const esInquilino = session?.rol === 'INQUILINO';
+
+    // 5 accesos limpios: Comunidad unifica Avisos, Averías, Paquetes, Asamblea, Documentos y Emergencias
     const navItems = [
         {
             label: 'Inicio',
@@ -207,13 +190,13 @@ export default function PropietarioLayout() {
             exact: true,
         },
         {
-            label: isDesktop ? 'Mis Pagos y Estado' : 'Pagos',
+            label: isDesktop ? (esInquilino ? 'Mis Comprobantes' : 'Mis Pagos y Estado') : 'Pagos',
             icon: 'file-text',
             path: '/(propietario)/mis-pagos',
             match: 'mis-pagos',
         },
         {
-            label: isDesktop ? 'Avisos y Averías' : 'Avisos',
+            label: isDesktop ? 'Comunidad & Avisos' : 'Comunidad',
             icon: 'message-square',
             path: '/(propietario)/avisos-reportes',
             match: 'avisos-reportes',
@@ -235,7 +218,7 @@ export default function PropietarioLayout() {
     const handleLogout = () => {
         ResiAlert.confirm({
             titulo: 'Cerrar Sesión',
-            mensaje: '¿Deseas cerrar tu sesión en el Portal de Propietario de ResiFlow?',
+            mensaje: `¿Deseas cerrar tu sesión en el Portal de ${esInquilino ? 'Inquilino' : 'Propietario'} de ResiFlow?`,
             textoConfirmar: 'Sí, Salir',
             peligro: true,
             onConfirm: () => {
@@ -264,7 +247,7 @@ export default function PropietarioLayout() {
                             <View>
                                 <Text style={[styles.brandTitle, { color: colors.text }]}>ResiFlow</Text>
                                 <Text style={[styles.brandSub, { color: colors.subText }]}>
-                                    Portal de Propietario
+                                    {esInquilino ? 'Portal de Inquilino' : 'Portal de Propietario'}
                                 </Text>
                             </View>
                         </View>
@@ -288,7 +271,7 @@ export default function PropietarioLayout() {
                                     : pathname.includes(item.match!);
                                 return (
                                     <TouchableOpacity
-                                        key={item.label}
+                                        key={item.path}
                                         style={[
                                             styles.menuItem,
                                             isActive && { backgroundColor: colors.primary },
@@ -337,15 +320,15 @@ export default function PropietarioLayout() {
                         },
                     ]}
                 >
-                    <View>
-                        <Text style={[styles.topbarName, { color: colors.text }]}>
-                            {session.nombre}
+                    <View style={{ flex: 1, paddingRight: 10 }}>
+                        <Text style={[styles.topbarName, { color: colors.text }]} numberOfLines={1}>
+                            {session.nombre} {esInquilino ? '(Inquilino)' : ''}
                         </Text>
-                        <Text style={[styles.topbarUnit, { color: colors.subText }]}>
+                        <Text style={[styles.topbarUnit, { color: colors.subText }]} numberOfLines={1}>
                             Apto. {aptoReal} • {torreReal} • {nombreResidencial}
                         </Text>
                     </View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                         <TouchableOpacity
                             style={[
                                 styles.bellBtn,
@@ -361,8 +344,11 @@ export default function PropietarioLayout() {
                             )}
                         </TouchableOpacity>
 
-                        <TouchableOpacity onPress={handleLogout}>
-                            <Feather name="log-out" size={18} color={colors.danger} />
+                        <TouchableOpacity
+                            style={[styles.bellBtn, { backgroundColor: colors.dangerBg, borderColor: colors.dangerBg }]}
+                            onPress={handleLogout}
+                        >
+                            <Feather name="log-out" size={17} color={colors.danger} />
                         </TouchableOpacity>
                     </View>
                 </View>
@@ -382,10 +368,10 @@ export default function PropietarioLayout() {
                             },
                         ]}
                     >
-                        {navItems.map((item: any) => {
+                        {navItems.map((item) => {
                             const active = item.exact
                                 ? pathname === '/' || pathname === '/(propietario)' || pathname === '/(propietario)/'
-                                : pathname.includes(item.match);
+                                : pathname.includes(item.match!);
 
                             return (
                                 <TouchableOpacity
@@ -393,21 +379,11 @@ export default function PropietarioLayout() {
                                     style={styles.bottomNavItem}
                                     onPress={() => router.push(item.path as any)}
                                 >
-                                    <View style={{ position: 'relative' }}>
-                                        <Feather
-                                            name={(item.feather || item.icon) as any}
-                                            size={22}
-                                            color={active ? colors.primary : colors.subText}
-                                        />
-                                        {item.badge ? (
-                                            <View
-                                                style={[
-                                                    styles.bottomNavBadge,
-                                                    { backgroundColor: colors.danger },
-                                                ]}
-                                            />
-                                        ) : null}
-                                    </View>
+                                    <Feather
+                                        name={item.icon as any}
+                                        size={21}
+                                        color={active ? colors.primary : colors.subText}
+                                    />
                                     <Text
                                         style={[
                                             styles.bottomNavText,
@@ -416,7 +392,7 @@ export default function PropietarioLayout() {
                                         ]}
                                         numberOfLines={1}
                                     >
-                                        {item.label.split(' ')[0]}
+                                        {item.label}
                                     </Text>
                                 </TouchableOpacity>
                             );
@@ -425,7 +401,7 @@ export default function PropietarioLayout() {
                 )}
             </View>
 
-            <Modal visible={notifOpen} transparent animationType="fade">
+            <Modal visible={notifOpen} transparent animationType="fade" onRequestClose={() => setNotifOpen(false)}>
                 <View style={styles.modalBackdrop}>
                     <View
                         style={[
@@ -467,7 +443,7 @@ export default function PropietarioLayout() {
                                             styles.notifItem,
                                             { borderBottomColor: colors.inputBg },
                                         ]}
-                                        onPress={() => eliminarNotificacion(n.id, n.ruta)}
+                                        onPress={() => void eliminarNotificacion(n.id, n.ruta)}
                                     >
                                         <View
                                             style={[
@@ -517,7 +493,7 @@ export default function PropietarioLayout() {
                                             </Text>
                                         </View>
                                         <TouchableOpacity
-                                            onPress={() => eliminarNotificacion(n.id, n.ruta)}
+                                            onPress={() => void eliminarNotificacion(n.id, n.ruta)}
                                             style={{ padding: 5 }}
                                         >
                                             <Feather name="x" size={16} color={colors.subText} />
@@ -551,25 +527,23 @@ const styles = StyleSheet.create({
     menuText: { fontSize: 14, fontWeight: '600' },
     logoutBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12, borderRadius: 10 },
     logoutText: { fontSize: 13, fontWeight: '700' },
-    topbar: { height: 66, borderBottomWidth: 1, paddingHorizontal: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    topbar: { height: 66, borderBottomWidth: 1, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     topbarName: { fontSize: 16, fontWeight: '800' },
     topbarUnit: { fontSize: 12 },
-    bellBtn: { width: 38, height: 38, borderRadius: 19, borderWidth: 1, alignItems: 'center', justifyContent: 'center', marginRight: 8 },
+    bellBtn: { width: 38, height: 38, borderRadius: 19, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
     bellBadge: { position: 'absolute', top: -3, right: -3, width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
     bellBadgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
-    rolePill: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 14 },
-    rolePillText: { fontSize: 11, fontWeight: '800' },
     bottomNav: {
         position: 'absolute',
-        left: 16,
-        right: 16,
+        left: 14,
+        right: 14,
         height: 70,
         borderRadius: 35,
         borderWidth: 1,
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        paddingHorizontal: 16,
+        paddingHorizontal: 14,
         shadowColor: '#000',
         shadowOffset: { width: 0, height: 10 },
         shadowOpacity: 0.1,
@@ -582,9 +556,8 @@ const styles = StyleSheet.create({
         gap: 4,
         flex: 1,
     },
-    bottomNavBadge: { position: 'absolute', top: -2, right: -4, width: 8, height: 8, borderRadius: 4 },
     bottomNavText: { fontSize: 11 },
-    modalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)', justifyContent: 'flex-start', alignItems: 'flex-end', paddingTop: 70, paddingRight: 24 },
+    modalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.45)', justifyContent: 'flex-start', alignItems: 'flex-end', paddingTop: 70, paddingRight: 20 },
     notifModal: { width: 380, maxWidth: '92%', borderRadius: 16, padding: 18, shadowColor: '#0F172A', shadowOpacity: 0.15, shadowRadius: 20, elevation: 8 },
     notifHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 12, borderBottomWidth: 1, marginBottom: 8 },
     notifTitle: { fontSize: 15, fontWeight: '800' },

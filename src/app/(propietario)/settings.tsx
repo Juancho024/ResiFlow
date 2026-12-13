@@ -7,21 +7,48 @@ import {
     Switch,
     TouchableOpacity,
     Image,
+    Modal,
+    TextInput,
+    ActivityIndicator,
+    KeyboardAvoidingView,
+    Platform,
 } from 'react-native';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import {SessionStore, ResiAlert, PreferencesStore, AppPreferences, UserSession} from '../(auth)/login';
+import { useRouter } from 'expo-router';
+import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import {
+    SessionStore,
+    ResiAlert,
+    PreferencesStore,
+    AppPreferences,
+    UserSession,
+} from '../(auth)/login';
 import { useAppTheme } from '../../hooks/useAppTheme';
 
+const API_BASE = 'https://www.jrtechnology.duckdns.org/systemmanager/api';
+
 export default function SettingsScreen() {
+    const router = useRouter();
     const [session, setSession] = useState<UserSession | null>(() => SessionStore.getSession());
-    const idResidencial = session?.idResidencial || 1;
-    const esAdmin = session?.rol === 'ADMIN';
+    const esInquilino = session?.rol === 'INQUILINO';
     const { colors, darkMode } = useAppTheme();
 
     const [notifications, setNotifications] = useState(PreferencesStore.get().notifications);
     const [iaActiva, setIaActiva] = useState(PreferencesStore.get().iaActiva);
 
+    // Modal Cambio de Contraseña
+    const [modalPassVisible, setModalPassVisible] = useState(false);
+    const [passActual, setPassActual] = useState('');
+    const [passNueva, setPassNueva] = useState('');
+    const [passConfirmar, setPassConfirmar] = useState('');
+    const [verActual, setVerActual] = useState(false);
+    const [verNueva, setVerNueva] = useState(false);
+    const [guardandoPass, setGuardandoPass] = useState(false);
+
     useEffect(() => {
+        const currentSession = SessionStore.getSession();
+        if (currentSession) {
+            setSession(currentSession);
+        }
         const init = PreferencesStore.get();
         setNotifications(init.notifications);
         setIaActiva(init.iaActiva);
@@ -32,16 +59,11 @@ export default function SettingsScreen() {
         });
     }, []);
 
-    // 1. CAMBIAR MODO OSCURO
     const handleToggleDarkMode = (value: boolean) => {
         PreferencesStore.set({ darkMode: value });
-        ResiAlert.toast(
-            value ? '🌙 Modo Oscuro activado' : '☀️ Modo Claro activado',
-            'INFO'
-        );
+        ResiAlert.toast(value ? '🌙 Modo Oscuro activado' : '☀️ Modo Claro activado', 'INFO');
     };
 
-    // 2. ACTIVAR / DESACTIVAR NOTIFICACIONES
     const handleToggleNotifications = (value: boolean) => {
         setNotifications(value);
         PreferencesStore.set({ notifications: value });
@@ -49,9 +71,7 @@ export default function SettingsScreen() {
         if (value) {
             ResiAlert.success(
                 'Notificaciones Activadas',
-                esAdmin
-                    ? 'Recibirás alertas en tiempo real cuando un propietario suba un comprobante de pago o reporte una avería.'
-                    : 'Recibirás alertas cuando la administración valide tus pagos, actualice el consumo de gas o publique un aviso.'
+                'Recibirás alertas cuando la administración valide tus pagos, actualice el consumo de gas o publique un aviso.'
             );
         } else {
             ResiAlert.info(
@@ -61,7 +81,6 @@ export default function SettingsScreen() {
         }
     };
 
-    // 3. ACTIVAR / DESACTIVAR ASISTENTE DE IA
     const handleToggleIA = (value: boolean) => {
         setIaActiva(value);
         PreferencesStore.set({ iaActiva: value });
@@ -69,9 +88,7 @@ export default function SettingsScreen() {
         if (value) {
             ResiAlert.success(
                 'Asistente IA Activado',
-                esAdmin
-                    ? 'El Asistente Inteligente de ResiFlow está activo para ayudarte a auditar cuentas, morosos y reportes del residencial.'
-                    : 'El Asistente Inteligente de ResiFlow está activo para responder tus dudas sobre cuotas, gas GLP y recibos.'
+                'El Asistente Inteligente de ResiFlow está activo para responder tus dudas sobre cuotas, gas GLP y recibos.'
             );
         } else {
             ResiAlert.info(
@@ -81,19 +98,78 @@ export default function SettingsScreen() {
         }
     };
 
-    // 4. MODAL DE AYUDA Y SOPORTE
+    const abrirModalPassword = () => {
+        setPassActual('');
+        setPassNueva('');
+        setPassConfirmar('');
+        setVerActual(false);
+        setVerNueva(false);
+        setModalPassVisible(true);
+    };
+
+    const guardarNuevaPassword = async () => {
+        if (!session?.id) return;
+        if (!passActual.trim() || !passNueva.trim() || !passConfirmar.trim()) {
+            ResiAlert.warning('Campos Incompletos', 'Completa tu contraseña actual y la nueva contraseña.');
+            return;
+        }
+        if (passNueva.length < 4) {
+            ResiAlert.warning('Contraseña Muy Corta', 'La nueva contraseña debe tener al menos 4 caracteres.');
+            return;
+        }
+        if (passNueva !== passConfirmar) {
+            ResiAlert.warning('No Coinciden', 'La confirmación no coincide con la nueva contraseña.');
+            return;
+        }
+        if (passActual === passNueva) {
+            ResiAlert.warning('Sin Cambios', 'La nueva contraseña debe ser diferente a la actual.');
+            return;
+        }
+
+        setGuardandoPass(true);
+        try {
+            const res = await fetch(`${API_BASE}/usuarios/${session.id}/password`, {
+                method: 'POST',
+                headers: SessionStore.getAuthHeaders(true),
+                body: JSON.stringify({
+                    passwordActual: passActual,
+                    passwordNueva: passNueva,
+                }),
+            });
+
+            if (SessionStore.handleUnauthorized(res.status, router)) return;
+
+            const data = await res.json().catch(() => null);
+            if (res.ok) {
+                setModalPassVisible(false);
+                ResiAlert.success(
+                    'Contraseña Actualizada',
+                    data?.message || 'Has actualizado tu contraseña correctamente.'
+                );
+            } else {
+                ResiAlert.error(
+                    'No se pudo actualizar',
+                    data?.message || 'Verifica que tu contraseña actual sea correcta.'
+                );
+            }
+        } catch (error) {
+            ResiAlert.error('Error de Conexión', 'No se pudo conectar con el servidor.');
+        } finally {
+            setGuardandoPass(false);
+        }
+    };
+
     const handleSoporte = () => {
         ResiAlert.info(
             'Ayuda y Soporte • JR Technology',
-            'ResiFlow es desarrollado y respaldado por JR Technology CORP.\n\n📧 Correo de soporte: soporte.resiflow@jrtechnology.com\n📱 Instagram / Redes: @juanrijodev\n🛠️ Atención Técnica: Lunes a Sábado (8:00 AM - 6:00 PM)\n\nEstamos disponibles para asistirte con la facturación, validación de vouchers, lecturas de gas o configuración de tu unidad.'
+            'ResiFlow es desarrollado y respaldado por JR Technology S.R.L.\n\n📧 Correo de soporte: soporte.resiflow@jrtechnology.com\n📱 Instagram / Redes: @juanrijodev\n🛠️ Atención Técnica: Lunes a Sábado (8:00 AM - 6:00 PM)\n\nEstamos disponibles para asistirte con la facturación, validación de vouchers, lecturas de gas o configuración de tu unidad.'
         );
     };
 
-    // 5. MODAL DE TÉRMINOS Y POLÍTICA DE PRIVACIDAD
     const handlePoliticas = () => {
         ResiAlert.info(
             'Términos y Política de Privacidad',
-            '1. En ResiFlow protegemos la información financiera y personal de cada condominio bajo estándares de aislamiento seguro.\n\nUso de Datos: Los comprobantes de pago (vouchers), estados de cuenta y lecturas de gas se utilizan exclusivamente para la contabilidad interna de tu residencial.\n\n2. Privacidad: Ningún dato personal, número telefónico o historial bancario es compartido ni comercializado con terceros.\n\n3. Transparencia: Todo pago validado genera un registro auditable para la administración y el propietario.'
+            '1. En ResiFlow protegemos la información financiera y personal de cada condominio bajo estándares de aislamiento seguro.\n\n2. Uso de Datos: Los comprobantes de pago, estados de cuenta y lecturas de gas se utilizan exclusivamente para la contabilidad interna de tu residencial.\n\n3. Privacidad: Ningún dato personal, número telefónico o historial bancario es compartido ni comercializado con terceros.\n\n4. Transparencia: Todo pago validado genera un registro auditable para la administración y el propietario.'
         );
     };
 
@@ -107,30 +183,41 @@ export default function SettingsScreen() {
                     Configuración
                 </Text>
                 <Text style={[styles.headerSubtitle, { color: colors.subText }]}>
-                    {esAdmin
-                        ? 'Preferencias del Panel de Administración y Alertas del Residencial'
-                        : `Preferencias de tu cuenta • ${session?.unidad || 'Portal de Propietario'}`}
+                    Preferencias de tu cuenta • {session?.unidad || (esInquilino ? 'Portal de Inquilino' : 'Portal de Propietario')}
                 </Text>
 
-                {/* ================================================================ */}
-                {/* SECCIÓN 1: APARIENCIA Y NOTIFICACIONES                           */}
-                {/* ================================================================ */}
+                {/* SECCIÓN 1: SEGURIDAD DE LA CUENTA */}
+                <Text style={[styles.sectionTitle, { color: colors.subText }]}>
+                    Seguridad de la Cuenta
+                </Text>
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                    <TouchableOpacity
+                        style={[styles.settingRow, styles.noBorder]}
+                        onPress={abrirModalPassword}
+                    >
+                        <View style={styles.settingInfo}>
+                            <View style={[styles.iconBox, { backgroundColor: colors.primarySoft }]}>
+                                <Feather name="lock" size={19} color={colors.primary} />
+                            </View>
+                            <View style={{ flex: 1 }}>
+                                <Text style={[styles.settingText, { color: colors.text }]}>
+                                    Cambiar Mi Contraseña
+                                </Text>
+                                <Text style={[styles.settingSubText, { color: colors.subText }]}>
+                                    Actualiza la clave de acceso de tu cuenta (@{session?.email})
+                                </Text>
+                            </View>
+                        </View>
+                        <Ionicons name="chevron-forward" size={18} color={colors.subText} />
+                    </TouchableOpacity>
+                </View>
+
+                {/* SECCIÓN 2: APARIENCIA Y NOTIFICACIONES */}
                 <Text style={[styles.sectionTitle, { color: colors.subText }]}>
                     Alertas Generales y Apariencia
                 </Text>
-                <View
-                    style={[
-                        styles.card,
-                        { backgroundColor: colors.card, borderColor: colors.border },
-                    ]}
-                >
-                    {/* MODO OSCURO */}
-                    <View
-                        style={[
-                            styles.settingRow,
-                            { borderBottomColor: colors.inputBg },
-                        ]}
-                    >
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                    <View style={[styles.settingRow, { borderBottomColor: colors.inputBg }]}>
                         <View style={styles.settingInfo}>
                             <View style={[styles.iconBox, { backgroundColor: darkMode ? '#3B0764' : '#F3E8FF' }]}>
                                 <Ionicons name="moon" size={20} color="#A855F7" />
@@ -152,7 +239,6 @@ export default function SettingsScreen() {
                         />
                     </View>
 
-                    {/* NOTIFICACIONES */}
                     <View style={[styles.settingRow, styles.noBorder]}>
                         <View style={styles.settingInfo}>
                             <View style={[styles.iconBox, { backgroundColor: colors.successBg }]}>
@@ -163,9 +249,7 @@ export default function SettingsScreen() {
                                     Notificaciones del Sistema
                                 </Text>
                                 <Text style={[styles.settingSubText, { color: colors.subText }]}>
-                                    {esAdmin
-                                        ? 'Recibir avisos de pagos por validar y averías reportadas'
-                                        : 'Recibir avisos de recibos aprobados, gas y comunicados'}
+                                    Recibir avisos de recibos aprobados, gas y comunicados
                                 </Text>
                             </View>
                         </View>
@@ -178,26 +262,15 @@ export default function SettingsScreen() {
                     </View>
                 </View>
 
-                {/* ================================================================ */}
-                {/* SECCIÓN 2: INTELIGENCIA ARTIFICIAL                               */}
-                {/* ================================================================ */}
+                {/* SECCIÓN 3: INTELIGENCIA ARTIFICIAL */}
                 <Text style={[styles.sectionTitle, { color: colors.subText }]}>
                     Inteligencia Artificial (ResiFlow AI)
                 </Text>
-                <View
-                    style={[
-                        styles.card,
-                        { backgroundColor: colors.card, borderColor: colors.border },
-                    ]}
-                >
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
                     <View style={[styles.settingRow, styles.noBorder]}>
                         <View style={styles.settingInfo}>
                             <View style={[styles.iconBox, { backgroundColor: colors.primarySoft }]}>
-                                <MaterialCommunityIcons
-                                    name="shimmer"
-                                    size={22}
-                                    color={colors.primary}
-                                />
+                                <MaterialCommunityIcons name="shimmer" size={22} color={colors.primary} />
                             </View>
                             <View style={{ flex: 1 }}>
                                 <Text style={[styles.settingText, { color: colors.text }]}>
@@ -217,33 +290,18 @@ export default function SettingsScreen() {
                     </View>
                 </View>
 
-                {/* ================================================================ */}
-                {/* SECCIÓN 3: SOPORTE Y LEGAL                                       */}
-                {/* ================================================================ */}
+                {/* SECCIÓN 4: SOPORTE Y LEGAL */}
                 <Text style={[styles.sectionTitle, { color: colors.subText }]}>
                     Soporte y Legal
                 </Text>
-                <View
-                    style={[
-                        styles.card,
-                        { backgroundColor: colors.card, borderColor: colors.border },
-                    ]}
-                >
-                    {/* AYUDA Y SOPORTE */}
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
                     <TouchableOpacity
-                        style={[
-                            styles.settingRow,
-                            { borderBottomColor: colors.inputBg },
-                        ]}
+                        style={[styles.settingRow, { borderBottomColor: colors.inputBg }]}
                         onPress={handleSoporte}
                     >
                         <View style={styles.settingInfo}>
                             <View style={[styles.iconBox, { backgroundColor: colors.primarySoft }]}>
-                                <Ionicons
-                                    name="help-buoy-outline"
-                                    size={20}
-                                    color={colors.primary}
-                                />
+                                <Ionicons name="help-buoy-outline" size={20} color={colors.primary} />
                             </View>
                             <View style={{ flex: 1 }}>
                                 <Text style={[styles.settingText, { color: colors.text }]}>
@@ -254,25 +312,16 @@ export default function SettingsScreen() {
                                 </Text>
                             </View>
                         </View>
-                        <Ionicons
-                            name="chevron-forward"
-                            size={18}
-                            color={colors.subText}
-                        />
+                        <Ionicons name="chevron-forward" size={18} color={colors.subText} />
                     </TouchableOpacity>
 
-                    {/* TÉRMINOS Y PRIVACIDAD */}
                     <TouchableOpacity
                         style={[styles.settingRow, styles.noBorder]}
                         onPress={handlePoliticas}
                     >
                         <View style={styles.settingInfo}>
                             <View style={[styles.iconBox, { backgroundColor: colors.successBg }]}>
-                                <Ionicons
-                                    name="shield-checkmark-outline"
-                                    size={20}
-                                    color={colors.success}
-                                />
+                                <Ionicons name="shield-checkmark-outline" size={20} color={colors.success} />
                             </View>
                             <View style={{ flex: 1 }}>
                                 <Text style={[styles.settingText, { color: colors.text }]}>
@@ -283,51 +332,131 @@ export default function SettingsScreen() {
                                 </Text>
                             </View>
                         </View>
-                        <Ionicons
-                            name="chevron-forward"
-                            size={18}
-                            color={colors.subText}
-                        />
+                        <Ionicons name="chevron-forward" size={18} color={colors.subText} />
                     </TouchableOpacity>
                 </View>
 
-                {/* ================================================================ */}
-                {/* LABEL INFERIOR: NOMBRE DEL PROGRAMA Y VERSIÓN ACTUAL             */}
-                {/* ================================================================ */}
-                <View
-                    style={[
-                        styles.appInfoContainer,
-                        { backgroundColor: colors.card, borderColor: colors.border },
-                    ]}
-                >
-                    <View>
-                        <Image
-                            source={require('../../assets/images/systemmanager_sinfondo.png')}
-                            style={{ width: 32, height: 32, resizeMode: 'contain' }}
-                        />
-                    </View>
-
+                <View style={[styles.appInfoContainer, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                    <Image
+                        source={require('../../assets/images/systemmanager_sinfondo.png')}
+                        style={{ width: 32, height: 32, resizeMode: 'contain' }}
+                    />
                     <View style={styles.appInfoTextWrapper}>
-                        <Text style={[styles.appName, { color: colors.text }]}>
-                            ResiFlow
-                        </Text>
-                        <Text style={[styles.appVersion, { color: colors.subText }]}>
-                            Versión 4.6.0
-                        </Text>
+                        <Text style={[styles.appName, { color: colors.text }]}>ResiFlow</Text>
+                        <Text style={[styles.appVersion, { color: colors.subText }]}>Versión 5.4.0</Text>
                         <Text style={[styles.appVersion, { color: colors.subText }]}>
                             Desarrollado por JR Technology S.R.L
                         </Text>
                     </View>
                 </View>
             </ScrollView>
+
+            {/* MODAL CAMBIO DE CONTRASEÑA */}
+            <Modal
+                visible={modalPassVisible}
+                transparent
+                statusBarTranslucent
+                animationType="fade"
+                onRequestClose={() => setModalPassVisible(false)}
+            >
+                <KeyboardAvoidingView
+                    style={[
+                        styles.modalBackdrop,
+                        { backgroundColor: darkMode ? 'rgba(0,0,0,0.75)' : 'rgba(15, 23, 42, 0.55)' },
+                    ]}
+                    behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                >
+                    <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                        <View style={[styles.modalHeader, { borderBottomColor: colors.inputBg }]}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                                <View style={[styles.iconBox, { backgroundColor: colors.primarySoft }]}>
+                                    <Feather name="lock" size={18} color={colors.primary} />
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={[styles.modalTitle, { color: colors.text }]}>Cambiar Contraseña</Text>
+                                    <Text style={[styles.modalSub, { color: colors.subText }]}>
+                                        Cuenta: @{session?.email}
+                                    </Text>
+                                </View>
+                            </View>
+                            <TouchableOpacity onPress={() => setModalPassVisible(false)}>
+                                <Feather name="x" size={20} color={colors.subText} />
+                            </TouchableOpacity>
+                        </View>
+
+                        <Text style={[styles.label, { color: colors.text }]}>Contraseña Actual</Text>
+                        <View style={[styles.inputBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                            <TextInput
+                                style={[styles.inputField, { color: colors.text }]}
+                                placeholder="Ingresa tu contraseña actual"
+                                placeholderTextColor={colors.subText}
+                                secureTextEntry={!verActual}
+                                autoCapitalize="none"
+                                value={passActual}
+                                onChangeText={setPassActual}
+                            />
+                            <TouchableOpacity onPress={() => setVerActual(!verActual)}>
+                                <Feather name={verActual ? 'eye-off' : 'eye'} size={16} color={colors.subText} />
+                            </TouchableOpacity>
+                        </View>
+
+                        <Text style={[styles.label, { color: colors.text }]}>Nueva Contraseña</Text>
+                        <View style={[styles.inputBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                            <TextInput
+                                style={[styles.inputField, { color: colors.text }]}
+                                placeholder="Mínimo 4 caracteres"
+                                placeholderTextColor={colors.subText}
+                                secureTextEntry={!verNueva}
+                                autoCapitalize="none"
+                                value={passNueva}
+                                onChangeText={setPassNueva}
+                            />
+                            <TouchableOpacity onPress={() => setVerNueva(!verNueva)}>
+                                <Feather name={verNueva ? 'eye-off' : 'eye'} size={16} color={colors.subText} />
+                            </TouchableOpacity>
+                        </View>
+
+                        <Text style={[styles.label, { color: colors.text }]}>Confirmar Nueva Contraseña</Text>
+                        <View style={[styles.inputBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                            <TextInput
+                                style={[styles.inputField, { color: colors.text }]}
+                                placeholder="Repite la nueva contraseña"
+                                placeholderTextColor={colors.subText}
+                                secureTextEntry={!verNueva}
+                                autoCapitalize="none"
+                                value={passConfirmar}
+                                onChangeText={setPassConfirmar}
+                            />
+                        </View>
+
+                        <View style={styles.modalFooter}>
+                            <TouchableOpacity
+                                style={[styles.cancelBtn, { backgroundColor: colors.inputBg }]}
+                                onPress={() => setModalPassVisible(false)}
+                            >
+                                <Text style={[styles.cancelBtnText, { color: colors.subText }]}>Cancelar</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={[styles.saveBtn, { backgroundColor: colors.primary }, guardandoPass && { opacity: 0.7 }]}
+                                disabled={guardandoPass}
+                                onPress={() => void guardarNuevaPassword()}
+                            >
+                                {guardandoPass ? (
+                                    <ActivityIndicator size="small" color="#FFFFFF" />
+                                ) : (
+                                    <Text style={styles.saveBtnText}>Actualizar Clave</Text>
+                                )}
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </KeyboardAvoidingView>
+            </Modal>
         </View>
     );
 }
 
 const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-    },
+    container: { flex: 1 },
     scrollContent: {
         padding: 24,
         paddingBottom: 110,
@@ -335,16 +464,8 @@ const styles = StyleSheet.create({
         width: '100%',
         alignSelf: 'center',
     },
-    headerTitle: {
-        fontSize: 26,
-        fontWeight: '800',
-    },
-    headerSubtitle: {
-        fontSize: 13,
-        fontWeight: '600',
-        marginTop: 4,
-        marginBottom: 24,
-    },
+    headerTitle: { fontSize: 26, fontWeight: '800' },
+    headerSubtitle: { fontSize: 13, fontWeight: '600', marginTop: 4, marginBottom: 24 },
     sectionTitle: {
         fontSize: 11,
         fontWeight: '800',
@@ -367,31 +488,11 @@ const styles = StyleSheet.create({
         borderBottomWidth: 1,
         gap: 12,
     },
-    noBorder: {
-        borderBottomWidth: 0,
-    },
-    settingInfo: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        flex: 1,
-        gap: 14,
-    },
-    iconBox: {
-        width: 40,
-        height: 40,
-        borderRadius: 12,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    settingText: {
-        fontSize: 15,
-        fontWeight: '800',
-    },
-    settingSubText: {
-        fontSize: 12,
-        marginTop: 2,
-        lineHeight: 17,
-    },
+    noBorder: { borderBottomWidth: 0 },
+    settingInfo: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 14 },
+    iconBox: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+    settingText: { fontSize: 15, fontWeight: '800' },
+    settingSubText: { fontSize: 12, marginTop: 2, lineHeight: 17 },
     appInfoContainer: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -404,24 +505,50 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         gap: 14,
     },
-    appLogoBox: {
-        width: 44,
-        height: 44,
-        borderRadius: 12,
-        backgroundColor: '#3B38F6',
+    appInfoTextWrapper: { alignItems: 'flex-start' },
+    appName: { fontSize: 16, fontWeight: '800' },
+    appVersion: { fontSize: 12, fontWeight: '600', marginTop: 2 },
+    modalBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 18 },
+    modalCard: {
+        width: '100%',
+        maxWidth: 440,
+        borderRadius: 20,
+        padding: 20,
+        borderWidth: 1,
+    },
+    modalHeader: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
         alignItems: 'center',
-        justifyContent: 'center',
+        paddingBottom: 12,
+        borderBottomWidth: 1,
+        marginBottom: 14,
+        gap: 10,
     },
-    appInfoTextWrapper: {
-        alignItems: 'flex-start',
+    modalTitle: { fontSize: 17, fontWeight: '800' },
+    modalSub: { fontSize: 11, marginTop: 2 },
+    label: { fontSize: 12, fontWeight: '700', marginBottom: 6 },
+    inputBox: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        borderWidth: 1,
+        borderRadius: 11,
+        paddingHorizontal: 12,
+        height: 44,
+        marginBottom: 14,
     },
-    appName: {
-        fontSize: 16,
-        fontWeight: '800',
-    },
-    appVersion: {
-        fontSize: 12,
-        fontWeight: '600',
-        marginTop: 2,
-    },
+    inputField: {
+        flex: 1,
+        height: '100%',
+        fontSize: 14,
+        paddingVertical: 0,
+        includeFontPadding: false,
+        outlineStyle: 'none',
+    } as any,
+    modalFooter: { flexDirection: 'row', gap: 10, marginTop: 6 },
+    cancelBtn: { flex: 1, paddingVertical: 12, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+    cancelBtnText: { fontSize: 13, fontWeight: '700' },
+    saveBtn: { flex: 1.5, paddingVertical: 12, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+    saveBtnText: { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
 });

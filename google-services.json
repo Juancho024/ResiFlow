@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "409561406280",
+    "project_id": "resiflow-d0045",
+    "storage_bucket": "resiflow-d0045.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:409561406280:android:f76afd4e9bfa8b5563317d",
+        "android_client_info": {
+          "package_name": "com.jrdev.ResiFlow"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyARFBT6MGY8pkIQcRldgjctGTGZ9xfpjOI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

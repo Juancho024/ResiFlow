@@ -11,6 +11,7 @@ import {
     ActivityIndicator,
     Modal,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { SessionStore, ResiAlert, UserSession } from '../(auth)/login';
 import { useAppTheme } from '../../hooks/useAppTheme';
@@ -18,16 +19,26 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as ImagePicker from 'expo-image-picker';
 
-const API_BASE = 'https://www.jrtechnology.duckdns.org/systemmanager/api';
+const MEDIA_BASE = 'https://www.jrtechnology.duckdns.org';
+const API_BASE = `${MEDIA_BASE}/systemmanager/api`;
 
-const desdeBase64Puro = (b64: string | null | undefined): string | null => {
-    if (!b64) return null;
-    if (b64.startsWith('data:image') || b64.startsWith('http')) return b64;
-    return `data:image/jpeg;base64,${b64}`;
+const resolverUrlImagen = (ruta: string | null | undefined): string | null => {
+    if (!ruta || !ruta.trim()) return null;
+    const limpia = ruta.trim();
+    if (limpia.startsWith('http://') || limpia.startsWith('https://') || limpia.startsWith('data:image')) {
+        return limpia;
+    }
+    if (limpia.startsWith('/')) {
+        return `${MEDIA_BASE}${limpia}`;
+    }
+    return `data:image/jpeg;base64,${limpia}`;
 };
 
-const aBase64Puro = (uri: string | null): string | null => {
+const extraerBase64Nuevo = (uri: string | null): string | null => {
     if (!uri) return null;
+    if (uri.startsWith('http://') || uri.startsWith('https://') || uri.startsWith('/uploads/')) {
+        return null;
+    }
     const partes = uri.split(',');
     return partes.length > 1 ? partes[1] : uri;
 };
@@ -37,9 +48,18 @@ const normalizarTexto = (txt: string | undefined | null): string =>
         .replace(/[^a-zA-Z0-9]/g, '')
         .toUpperCase();
 
+const resolverTipoCuenta = (v: any): 'MANTENIMIENTO' | 'GAS' | 'EXTRAORDINARIO' => {
+    const raw = String(v?.tipoCuenta || '').toUpperCase().trim();
+    if (raw === 'EXTRAORDINARIO' || v?.idCargoUnidad) return 'EXTRAORDINARIO';
+    if (raw === 'GAS' || String(v?.concepto || '').toLowerCase().includes('gas')) return 'GAS';
+    return 'MANTENIMIENTO';
+};
+
 export default function MisPagosScreen() {
+    const router = useRouter();
     const [session, setSession] = useState<UserSession | null>(() => SessionStore.getSession());
     const idResidencial = session?.idResidencial || 1;
+    const esInquilino = session?.rol === 'INQUILINO';
     const miAptoSesion = session?.unidad?.replace('Apto. ', '').trim() || 'A-1';
 
     const { colors, darkMode } = useAppTheme();
@@ -52,7 +72,7 @@ export default function MisPagosScreen() {
     const [gasPagadoTablaBD, setGasPagadoTablaBD] = useState<number>(0);
     const [pagosBD, setPagosBD] = useState<any[]>([]);
 
-    const [filtro, setFiltro] = useState<'TODOS' | 'MANTENIMIENTO' | 'GAS'>('TODOS');
+    const [filtro, setFiltro] = useState<'TODOS' | 'MANTENIMIENTO' | 'EXTRAORDINARIO' | 'GAS'>('TODOS');
     const [busquedaMes, setBusquedaMes] = useState('');
 
     const [voucherEnVisor, setVoucherEnVisor] = useState<any | null>(null);
@@ -74,12 +94,25 @@ export default function MisPagosScreen() {
 
     const cargarMiHistorial = async () => {
         setCargando(true);
+        const headers = SessionStore.getAuthHeaders();
+        const soyInquilino = SessionStore.getSession()?.rol === 'INQUILINO';
+
         try {
             const [resProp, resPagos, resGas] = await Promise.all([
-                fetch(`${API_BASE}/propietarios?idResidencial=${idResidencial}`).catch(() => null),
-                fetch(`${API_BASE}/pagos?idResidencial=${idResidencial}`).catch(() => null),
-                fetch(`${API_BASE}/registro-gas?idResidencial=${idResidencial}`).catch(() => null),
+                soyInquilino
+                    ? Promise.resolve(null)
+                    : fetch(`${API_BASE}/propietarios?idResidencial=${idResidencial}`, { headers }).catch(() => null),
+                fetch(`${API_BASE}/pagos?idResidencial=${idResidencial}`, { headers }).catch(() => null),
+                fetch(`${API_BASE}/registro-gas?idResidencial=${idResidencial}`, { headers }).catch(() => null),
             ]);
+
+            if (
+                (resProp && SessionStore.handleUnauthorized(resProp.status, router)) ||
+                (resPagos && SessionStore.handleUnauthorized(resPagos.status, router)) ||
+                (resGas && SessionStore.handleUnauthorized(resGas.status, router))
+            ) {
+                return;
+            }
 
             const props = resProp?.ok ? await resProp.json() : [];
             const allPagos = resPagos?.ok ? await resPagos.json() : [];
@@ -88,18 +121,20 @@ export default function MisPagosScreen() {
             const aptoBuscadoNorm = normalizarTexto(miAptoSesion);
             const nombreBuscado = String(session?.nombre || '').trim().toLowerCase();
 
-            const miInfo = props.find((p: any) => {
-                const aptoPropNorm = normalizarTexto(p.apto || p.numApto);
-                const nombreProp = String(p.nombre || p.nombrePropietario || '').trim().toLowerCase();
-                return (
-                    (session?.id && p.idUsuario === session.id) ||
-                    (aptoBuscadoNorm && aptoPropNorm === aptoBuscadoNorm) ||
-                    (nombreBuscado &&
-                        (nombreProp === nombreBuscado ||
-                            nombreProp.includes(nombreBuscado) ||
-                            nombreBuscado.includes(nombreProp)))
-                );
-            });
+            const miInfo = soyInquilino
+                ? null
+                : props.find((p: any) => {
+                    const aptoPropNorm = normalizarTexto(p.apto || p.numApto);
+                    const nombreProp = String(p.nombre || p.nombrePropietario || '').trim().toLowerCase();
+                    return (
+                        (session?.id && p.idUsuario === session.id) ||
+                        (aptoBuscadoNorm && aptoPropNorm === aptoBuscadoNorm) ||
+                        (nombreBuscado &&
+                            (nombreProp === nombreBuscado ||
+                                nombreProp.includes(nombreBuscado) ||
+                                nombreBuscado.includes(nombreProp)))
+                    );
+                });
 
             const aptoOficial = miInfo ? miInfo.apto || miInfo.numApto || miAptoSesion : miAptoSesion;
             const aptoOficialNorm = normalizarTexto(aptoOficial);
@@ -111,15 +146,20 @@ export default function MisPagosScreen() {
                 setAbonadoPerfilBD(parseFloat(String(miInfo.totalAbonado ?? miInfo.totalabonado ?? 0)) || 0);
             }
 
-            const misPagos = allPagos.filter((p: any) => {
-                const coincideId = miInfo && Number(p.idPropietario) === Number(miInfo.id);
-                const conceptoNorm = normalizarTexto(p.concepto);
-                const coincideAptoEnConcepto =
-                    aptoOficialNorm && conceptoNorm.includes(`APTO${aptoOficialNorm}`);
-                return coincideId || coincideAptoEnConcepto;
-            });
+            const misPagos = (soyInquilino
+                    ? allPagos
+                    : allPagos.filter((p: any) => {
+                        const coincideId = miInfo && Number(p.idPropietario) === Number(miInfo.id);
+                        const conceptoNorm = normalizarTexto(p.concepto);
+                        const coincideAptoEnConcepto =
+                            aptoOficialNorm && conceptoNorm.includes(`APTO${aptoOficialNorm}`);
+                        return coincideId || coincideAptoEnConcepto;
+                    })
+            )
+                .map((p: any) => ({ ...p, tipoCuentaNorm: resolverTipoCuenta(p) }))
+                .sort((a: any, b: any) => b.id - a.id);
 
-            setPagosBD(misPagos.slice().reverse());
+            setPagosBD(misPagos);
 
             const sumaTablaGas = allGas
                 .filter(
@@ -142,12 +182,19 @@ export default function MisPagosScreen() {
     };
 
     const abrirModalEditar = (pago: any) => {
+        if (String(pago.estado || '').toUpperCase() === 'APROBADO') {
+            ResiAlert.info(
+                'Recibo Certificado',
+                'Este pago ya fue aprobado por la administración y no puede modificarse.'
+            );
+            return;
+        }
         setPagoEditando(pago);
         const esEfectivo = String(pago.metodoPago || '').toUpperCase().includes('EFECTIVO');
         setEditMetodo(esEfectivo ? 'EFECTIVO' : 'TRANSFERENCIA');
         setEditMonto(String(pago.monto ?? ''));
         setEditConcepto(String(pago.concepto ?? ''));
-        setEditVoucherUri(desdeBase64Puro(pago.comprobanteImg));
+        setEditVoucherUri(resolverUrlImagen(pago.comprobanteUrl ?? pago.comprobanteImg));
         setModalEditarVisible(true);
     };
 
@@ -166,7 +213,6 @@ export default function MisPagosScreen() {
             };
             input.click();
         } else {
-            // VERSIÓN MÓVIL NATIVA CON EXPO-IMAGE-PICKER
             try {
                 const { status: existingStatus } = await ImagePicker.getMediaLibraryPermissionsAsync();
                 let finalStatus = existingStatus;
@@ -212,24 +258,36 @@ export default function MisPagosScreen() {
         }
 
         setGuardandoEdicion(true);
-        const payload = {
+        const base64Nuevo = extraerBase64Nuevo(editVoucherUri);
+        const payload: Record<string, any> = {
             id: pagoEditando.id,
             idResidencial: pagoEditando.idResidencial || idResidencial,
             idPropietario: pagoEditando.idPropietario || idPropietarioBD,
             monto: montoNum,
             metodoPago: editMetodo,
             concepto: editConcepto.trim(),
-            comprobanteImg: aBase64Puro(editVoucherUri),
+            tipoCuenta: pagoEditando.tipoCuentaNorm || pagoEditando.tipoCuenta || 'MANTENIMIENTO',
+            idCargoUnidad: pagoEditando.idCargoUnidad ?? null,
             estado: 'PENDIENTE_VALIDACION',
             fechaPago: pagoEditando.fechaPago || new Date().toISOString(),
         };
 
+        if (base64Nuevo) {
+            payload.comprobanteImg = base64Nuevo;
+        } else if (editVoucherUri === null && pagoEditando.comprobanteUrl) {
+            payload.comprobanteUrl = '';
+        } else if (pagoEditando.comprobanteUrl) {
+            payload.comprobanteUrl = pagoEditando.comprobanteUrl;
+        }
+
         try {
             const res = await fetch(`${API_BASE}/pagos/${pagoEditando.id}`, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
+                headers: SessionStore.getAuthHeaders(true),
                 body: JSON.stringify(payload),
             });
+
+            if (SessionStore.handleUnauthorized(res.status, router)) return;
 
             if (res.ok) {
                 setModalEditarVisible(false);
@@ -239,9 +297,10 @@ export default function MisPagosScreen() {
                     'Los cambios fueron guardados y el recibo se envió nuevamente a validación por el administrador.'
                 );
             } else {
+                const errData = await res.json().catch(() => null);
                 ResiAlert.error(
                     'No se pudo actualizar',
-                    'El servidor rechazó la modificación del pago. Intenta nuevamente.'
+                    errData?.message || 'El servidor rechazó la modificación del pago. Intenta nuevamente.'
                 );
             }
         } catch (error) {
@@ -256,6 +315,13 @@ export default function MisPagosScreen() {
     };
 
     const eliminarMiPago = (pago: any) => {
+        if (String(pago.estado || '').toUpperCase() === 'APROBADO') {
+            ResiAlert.info(
+                'Recibo Certificado',
+                'Este pago ya fue aprobado por la administración y no puede eliminarse.'
+            );
+            return;
+        }
         ResiAlert.confirm({
             titulo: 'Eliminar Recibo de Pago',
             mensaje: `¿Estás seguro de que deseas eliminar el recibo #${pago.id} por RD$ ${Number(pago.monto).toLocaleString('en-US', { minimumFractionDigits: 2 })}?`,
@@ -265,7 +331,9 @@ export default function MisPagosScreen() {
                 try {
                     const res = await fetch(`${API_BASE}/pagos/${pago.id}`, {
                         method: 'DELETE',
+                        headers: SessionStore.getAuthHeaders(),
                     });
+                    if (SessionStore.handleUnauthorized(res.status, router)) return;
                     if (res.ok) {
                         await cargarMiHistorial();
                         ResiAlert.success(
@@ -273,9 +341,10 @@ export default function MisPagosScreen() {
                             `El recibo #${pago.id} fue eliminado correctamente de tu historial.`
                         );
                     } else {
+                        const errData = await res.json().catch(() => null);
                         ResiAlert.error(
                             'No se pudo eliminar',
-                            'El servidor no permitió eliminar este registro de pago.'
+                            errData?.message || 'El servidor no permitió eliminar este registro de pago.'
                         );
                     }
                 } catch (error) {
@@ -290,26 +359,31 @@ export default function MisPagosScreen() {
     };
 
     const filtrados = pagosBD.filter((v) => {
-        const esGas = String(v.concepto || '').toLowerCase().includes('gas');
-        const cumpleCuenta = filtro === 'TODOS' ? true : filtro === 'MANTENIMIENTO' ? !esGas : esGas;
+        const tipo = v.tipoCuentaNorm || resolverTipoCuenta(v);
+        const cumpleCuenta = filtro === 'TODOS' ? true : tipo === filtro;
         const texto = busquedaMes.toLowerCase();
         const fechaTxt = v.fechaPago?.split('T')[0] || '';
         const cumpleBusqueda =
             !texto ||
             String(v.concepto || '').toLowerCase().includes(texto) ||
             String(v.metodoPago || '').toLowerCase().includes(texto) ||
+            String(tipo).toLowerCase().includes(texto) ||
             fechaTxt.includes(texto);
 
         return cumpleCuenta && cumpleBusqueda;
     });
 
     const sumaPagosMantAprobados = pagosBD
-        .filter((v) => !String(v.concepto || '').toLowerCase().includes('gas') && v.estado === 'APROBADO')
+        .filter((v) => v.tipoCuentaNorm === 'MANTENIMIENTO' && v.estado === 'APROBADO')
         .reduce((acc, v) => acc + (parseFloat(v.monto) || 0), 0);
     const totalAprobadoMant = Math.max(abonadoPerfilBD, sumaPagosMantAprobados);
 
+    const totalAprobadoServicios = pagosBD
+        .filter((v) => v.tipoCuentaNorm === 'EXTRAORDINARIO' && v.estado === 'APROBADO')
+        .reduce((acc, v) => acc + (parseFloat(v.monto) || 0), 0);
+
     const sumaPagosGasAprobados = pagosBD
-        .filter((v) => String(v.concepto || '').toLowerCase().includes('gas') && v.estado === 'APROBADO')
+        .filter((v) => v.tipoCuentaNorm === 'GAS' && v.estado === 'APROBADO')
         .reduce((acc, v) => acc + (parseFloat(v.monto) || 0), 0);
     const totalAprobadoGas = Math.max(gasPagadoTablaBD, sumaPagosGasAprobados);
 
@@ -321,11 +395,17 @@ export default function MisPagosScreen() {
 
         const tarjetasHTML = filtrados
             .map((v) => {
-                const uriImg = desdeBase64Puro(v.comprobanteImg);
+                const uriImg = resolverUrlImagen(v.comprobanteUrl ?? v.comprobanteImg);
+                const tipoLabel =
+                    v.tipoCuentaNorm === 'EXTRAORDINARIO'
+                        ? 'SERVICIO / REPARACIÓN'
+                        : v.tipoCuentaNorm === 'GAS'
+                            ? 'GAS GLP'
+                            : 'MANTENIMIENTO';
                 return `
                 <div class="voucher-item">
                   <div class="v-header">
-                    <b>Recibo #${v.id} | Fecha: ${v.fechaPago?.split('T')[0] || 'Reciente'} | RD$ ${Number(v.monto).toFixed(2)}</b><br/>
+                    <b>Recibo #${v.id} [${tipoLabel}] | Fecha: ${v.fechaPago?.split('T')[0] || 'Reciente'} | RD$ ${Number(v.monto).toFixed(2)}</b><br/>
                     <span style="color: ${v.estado === 'APROBADO' ? '#16A34A' : '#DC2626'}; font-weight: bold;">
                         Estado: ${String(v.estado || '').replace('_', ' ')}
                     </span>
@@ -342,6 +422,10 @@ export default function MisPagosScreen() {
             })
             .join('');
 
+        const resumenLinea = esInquilino
+            ? `<b>Servicios / Rep. Pagados:</b> RD$ ${totalAprobadoServicios.toFixed(2)} &nbsp;|&nbsp; <b>Gas GLP Pagado:</b> RD$ ${totalAprobadoGas.toFixed(2)}`
+            : `<b>Mantenimiento Aprobado:</b> RD$ ${totalAprobadoMant.toFixed(2)} &nbsp;|&nbsp; <b>Servicios / Rep.:</b> RD$ ${totalAprobadoServicios.toFixed(2)} &nbsp;|&nbsp; <b>Gas GLP:</b> RD$ ${totalAprobadoGas.toFixed(2)}`;
+
         const construirHTMLPagos = (incluirScriptPrint: boolean) => `
           <html>
             <head>
@@ -357,8 +441,8 @@ export default function MisPagosScreen() {
               </style>
             </head>
             <body>
-              <h2>Historial de Pagos (Apto ${miAptoReal} - ${session?.nombre || 'Propietario'})</h2>
-              <p><b>Mantenimiento Aprobado:</b> RD$ ${totalAprobadoMant.toFixed(2)} &nbsp;|&nbsp; <b>Gas GLP Pagado:</b> RD$ ${totalAprobadoGas.toFixed(2)}</p>
+              <h2>Historial de Pagos (Apto ${miAptoReal} - ${session?.nombre || 'Residente'})</h2>
+              <p>${resumenLinea}</p>
               <div class="grid">${tarjetasHTML}</div>
               ${incluirScriptPrint ? '<script>window.onload = function() { window.print(); };</script>' : ''}
             </body>
@@ -372,7 +456,6 @@ export default function MisPagosScreen() {
                 Win.document.close();
             }
         } else {
-            // VERSIÓN MÓVIL NATIVA CON EXPO-PRINT Y EXPO-SHARING
             try {
                 const { uri } = await Print.printToFileAsync({
                     html: construirHTMLPagos(false),
@@ -392,6 +475,21 @@ export default function MisPagosScreen() {
         }
     };
 
+    const uriVisor = resolverUrlImagen(voucherEnVisor?.comprobanteUrl ?? voucherEnVisor?.comprobanteImg);
+
+    const opcionesFiltro = esInquilino
+        ? [
+            { id: 'TODOS', label: `Todos (${pagosBD.length})` },
+            { id: 'EXTRAORDINARIO', label: 'Servicios / Rep.' },
+            { id: 'GAS', label: 'Gas GLP' },
+        ]
+        : [
+            { id: 'TODOS', label: `Todos (${pagosBD.length})` },
+            { id: 'MANTENIMIENTO', label: 'Mantenimiento' },
+            { id: 'EXTRAORDINARIO', label: 'Servicios / Rep.' },
+            { id: 'GAS', label: 'Gas GLP' },
+        ];
+
     return (
         <ScrollView style={[styles.container, { backgroundColor: colors.bg }]} contentContainerStyle={styles.content}>
             <View
@@ -409,9 +507,9 @@ export default function MisPagosScreen() {
                         HISTORIAL DE PAGOS REPORTADOS (Apto {miAptoReal})
                     </Text>
                     <Text style={[styles.bannerMeta, { color: darkMode ? colors.subText : '#CBD5E1' }]}>
-                        Propietario: {session?.nombre} • Mantenimiento Aprobado: RD${' '}
-                        {totalAprobadoMant.toLocaleString('en-US', { minimumFractionDigits: 2 })} • Gas Pagado: RD${' '}
-                        {totalAprobadoGas.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        {esInquilino
+                            ? `Inquilino: ${session?.nombre} • Servicios / Rep.: RD$ ${totalAprobadoServicios.toLocaleString('en-US', { minimumFractionDigits: 2 })} • Gas: RD$ ${totalAprobadoGas.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+                            : `Propietario: ${session?.nombre} • Mant.: RD$ ${totalAprobadoMant.toLocaleString('en-US', { minimumFractionDigits: 2 })} • Servicios: RD$ ${totalAprobadoServicios.toLocaleString('en-US', { minimumFractionDigits: 2 })} • Gas: RD$ ${totalAprobadoGas.toLocaleString('en-US', { minimumFractionDigits: 2 })}`}
                     </Text>
                 </View>
                 <TouchableOpacity
@@ -426,7 +524,7 @@ export default function MisPagosScreen() {
             <View style={styles.inputsGrid}>
                 <View style={styles.inputCol}>
                     <Text style={[styles.label, { color: colors.text }]}>
-                        Buscar pago por Concepto, Método o Fecha
+                        Buscar pago por Concepto, Tipo, Método o Fecha
                     </Text>
                     <View
                         style={[
@@ -437,7 +535,7 @@ export default function MisPagosScreen() {
                         <Feather name="search" size={16} color={colors.subText} />
                         <TextInput
                             style={[styles.searchInputDirect, { color: colors.text }]}
-                            placeholder="Ej: Octubre, Gas, Transferencia, 2026..."
+                            placeholder="Ej: Motor, Octubre, Gas, Transferencia, 2026..."
                             value={busquedaMes}
                             onChangeText={setBusquedaMes}
                             placeholderTextColor={colors.subText}
@@ -452,17 +550,16 @@ export default function MisPagosScreen() {
             </View>
 
             <View style={styles.filterRow}>
-                {[
-                    { id: 'TODOS', label: `Todos (${pagosBD.length})` },
-                    { id: 'MANTENIMIENTO', label: 'Mantenimiento' },
-                    { id: 'GAS', label: 'Gas GLP' },
-                ].map((f) => (
+                {opcionesFiltro.map((f) => (
                     <TouchableOpacity
                         key={f.id}
                         style={[
                             styles.filterPill,
                             { backgroundColor: colors.card, borderColor: colors.border },
-                            filtro === f.id && { backgroundColor: colors.primary, borderColor: colors.primary },
+                            filtro === f.id && {
+                                backgroundColor: f.id === 'EXTRAORDINARIO' ? '#0F766E' : colors.primary,
+                                borderColor: f.id === 'EXTRAORDINARIO' ? '#0F766E' : colors.primary,
+                            },
                         ]}
                         onPress={() => setFiltro(f.id as any)}
                     >
@@ -493,7 +590,12 @@ export default function MisPagosScreen() {
                     ) : null}
 
                     {filtrados.map((v) => {
-                        const uriImg = desdeBase64Puro(v.comprobanteImg);
+                        const uriImg = resolverUrlImagen(v.comprobanteUrl ?? v.comprobanteImg);
+                        const puedeModificar = String(v.estado || '').toUpperCase() !== 'APROBADO';
+                        const tipo = v.tipoCuentaNorm || resolverTipoCuenta(v);
+                        const esExtra = tipo === 'EXTRAORDINARIO';
+                        const esGas = tipo === 'GAS';
+
                         return (
                             <View
                                 key={v.id}
@@ -502,10 +604,30 @@ export default function MisPagosScreen() {
                                     { backgroundColor: colors.card, borderColor: colors.border },
                                 ]}
                             >
-                                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
-                                    <Text style={[styles.vMeta, { color: colors.text }]}>
-                                        Recibo #{v.id} • {v.fechaPago?.split('T')[0]}
-                                    </Text>
+                                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                                    <View
+                                        style={[
+                                            styles.accountTag,
+                                            esExtra
+                                                ? { backgroundColor: '#0F766E20' }
+                                                : esGas
+                                                    ? { backgroundColor: colors.warningBg }
+                                                    : { backgroundColor: colors.primarySoft },
+                                        ]}
+                                    >
+                                        <Text
+                                            style={[
+                                                styles.accountTagText,
+                                                esExtra
+                                                    ? { color: '#0F766E' }
+                                                    : esGas
+                                                        ? { color: colors.warning }
+                                                        : { color: colors.primary },
+                                            ]}
+                                        >
+                                            {esExtra ? '🔧 SERVICIO / REPARACIÓN' : esGas ? '🔥 GAS GLP' : '🏢 MANTENIMIENTO'}
+                                        </Text>
+                                    </View>
                                     <Text
                                         style={[
                                             styles.vApproved,
@@ -514,9 +636,13 @@ export default function MisPagosScreen() {
                                             v.estado === 'RECHAZADO' && { color: colors.danger },
                                         ]}
                                     >
-                                        {v.estado.replace('_', ' ')}
+                                        {String(v.estado || '').replace('_', ' ')}
                                     </Text>
                                 </View>
+
+                                <Text style={[styles.vMeta, { color: colors.subText, marginBottom: 2 }]}>
+                                    Recibo #{v.id} • {v.fechaPago?.split('T')[0]}
+                                </Text>
                                 <Text style={[styles.vMeta, { color: colors.text, marginBottom: 8 }]}>
                                     Monto: RD$ {Number(v.monto).toLocaleString('en-US', { minimumFractionDigits: 2 })} •{' '}
                                     {v.metodoPago}
@@ -527,7 +653,7 @@ export default function MisPagosScreen() {
                                     onPress={() => uriImg && setVoucherEnVisor(v)}
                                     style={[
                                         styles.bhdOuter,
-                                        { backgroundColor: darkMode ? '#166534' : '#4ADE80' },
+                                        { backgroundColor: esExtra ? '#0F766E' : darkMode ? '#166534' : '#4ADE80' },
                                         v.estado === 'RECHAZADO' && {
                                             backgroundColor: darkMode ? colors.dangerBg : '#FCA5A5',
                                         },
@@ -569,45 +695,56 @@ export default function MisPagosScreen() {
                                     )}
                                 </TouchableOpacity>
 
-                                <View style={[styles.cardActionsRow, { borderTopColor: colors.inputBg }]}>
-                                    <TouchableOpacity
-                                        style={[
-                                            styles.editBtn,
-                                            {
-                                                backgroundColor: colors.primarySoft,
-                                                borderColor: colors.primarySoft,
-                                            },
-                                        ]}
-                                        onPress={() => abrirModalEditar(v)}
-                                    >
-                                        <Feather name="edit-2" size={14} color={colors.primary} />
-                                        <Text style={[styles.editBtnText, { color: colors.primary }]}>
-                                            Modificar
+                                {puedeModificar ? (
+                                    <View style={[styles.cardActionsRow, { borderTopColor: colors.inputBg }]}>
+                                        <TouchableOpacity
+                                            style={[
+                                                styles.editBtn,
+                                                {
+                                                    backgroundColor: colors.primarySoft,
+                                                    borderColor: colors.primarySoft,
+                                                },
+                                            ]}
+                                            onPress={() => abrirModalEditar(v)}
+                                        >
+                                            <Feather name="edit-2" size={14} color={colors.primary} />
+                                            <Text style={[styles.editBtnText, { color: colors.primary }]}>
+                                                Modificar
+                                            </Text>
+                                        </TouchableOpacity>
+                                        <TouchableOpacity
+                                            style={[
+                                                styles.deleteBtn,
+                                                {
+                                                    backgroundColor: colors.dangerBg,
+                                                    borderColor: colors.dangerBg,
+                                                },
+                                            ]}
+                                            onPress={() => eliminarMiPago(v)}
+                                        >
+                                            <Feather name="trash-2" size={14} color={colors.danger} />
+                                            <Text style={[styles.deleteBtnText, { color: colors.danger }]}>
+                                                Eliminar
+                                            </Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                ) : (
+                                    <View style={[styles.certifiedRow, { borderTopColor: colors.inputBg }]}>
+                                        <Feather name="lock" size={13} color={colors.success} />
+                                        <Text style={[styles.certifiedText, { color: colors.success }]}>
+                                            {esExtra
+                                                ? 'Recibo aprobado y aplicado a este servicio'
+                                                : 'Recibo aprobado y acreditado a tu balance'}
                                         </Text>
-                                    </TouchableOpacity>
-                                    <TouchableOpacity
-                                        style={[
-                                            styles.deleteBtn,
-                                            {
-                                                backgroundColor: colors.dangerBg,
-                                                borderColor: colors.dangerBg,
-                                            },
-                                        ]}
-                                        onPress={() => eliminarMiPago(v)}
-                                    >
-                                        <Feather name="trash-2" size={14} color={colors.danger} />
-                                        <Text style={[styles.deleteBtnText, { color: colors.danger }]}>
-                                            Eliminar
-                                        </Text>
-                                    </TouchableOpacity>
-                                </View>
+                                    </View>
+                                )}
                             </View>
                         );
                     })}
                 </View>
             )}
 
-            {/* MODAL PARA MODIFICAR PAGO */}
+            {/* MODAL PARA MODIFICAR PAGO PENDIENTE / RECHAZADO */}
             <Modal
                 visible={modalEditarVisible}
                 transparent
@@ -773,7 +910,7 @@ export default function MisPagosScreen() {
             >
                 <View style={styles.lightboxBackdrop}>
                     <View style={styles.lightboxHeader}>
-                        <View>
+                        <View style={{ flex: 1, paddingRight: 10 }}>
                             <Text style={styles.lightboxTitle}>{voucherEnVisor?.concepto}</Text>
                             <Text style={styles.lightboxSub}>
                                 RD$ {Number(voucherEnVisor?.monto || 0).toLocaleString()} •{' '}
@@ -784,13 +921,13 @@ export default function MisPagosScreen() {
                             <Feather name="x" size={22} color="#FFFFFF" />
                         </TouchableOpacity>
                     </View>
-                    {voucherEnVisor?.comprobanteImg && (
+                    {uriVisor ? (
                         <Image
-                            source={{ uri: desdeBase64Puro(voucherEnVisor.comprobanteImg)! }}
+                            source={{ uri: uriVisor }}
                             style={{ flex: 1, width: '100%', marginVertical: 16 }}
                             resizeMode="contain"
                         />
-                    )}
+                    ) : null}
                 </View>
             </Modal>
         </ScrollView>
@@ -816,6 +953,8 @@ const styles = StyleSheet.create({
     emptyCard: { width: '100%', borderRadius: 16, padding: 32, alignItems: 'center', borderWidth: 1 },
     vouchersGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 18 },
     voucherWrapper: { width: 340, borderRadius: 14, padding: 14, borderWidth: 1 },
+    accountTag: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 7 },
+    accountTagText: { fontSize: 10, fontWeight: '800' },
     vMeta: { fontSize: 12, fontWeight: '800' },
     vApproved: { fontSize: 11, fontWeight: '800' },
     bhdOuter: { borderRadius: 12, padding: 12 },
@@ -830,6 +969,8 @@ const styles = StyleSheet.create({
     editBtnText: { fontSize: 12, fontWeight: '800' },
     deleteBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 9, borderRadius: 8, borderWidth: 1 },
     deleteBtnText: { fontSize: 12, fontWeight: '800' },
+    certifiedRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 12, paddingTop: 10, borderTopWidth: 1 },
+    certifiedText: { fontSize: 11, fontWeight: '700' },
     modalBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 },
     modalCard: { width: '100%', maxWidth: 480, borderRadius: 20, padding: 24 },
     modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 14 },

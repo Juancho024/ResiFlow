@@ -42,4 +42,8 @@ example
 /ios
 /android
 
-google-services.json
+
+#evitar que los archivo de la app de pc suba a git
+desktop/node_modules/
+desktop/web-dist/
+desktop/dist-exe/

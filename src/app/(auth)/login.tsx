@@ -14,7 +14,7 @@ import {
     ActivityIndicator,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Feather } from '@expo/vector-icons';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppTheme } from '../../hooks/useAppTheme';
@@ -38,9 +38,9 @@ if (Platform.OS === 'web' && typeof document !== 'undefined') {
 }
 
 // ============================================================================
-// 1. GESTOR DE SESIÓN GLOBAL POR ROLES (Compatible con Web PC y Móvil)
+// 1. GESTOR DE SESIÓN GLOBAL CON JWT (Compatible con Web PC y Móvil)
 // ============================================================================
-export type UserRole = 'ADMIN' | 'PROPIETARIO' | 'EMPRESA' | null;
+export type UserRole = 'ADMIN' | 'PROPIETARIO' | 'INQUILINO' | 'SEGURIDAD' | 'EMPRESA' | null;
 
 export interface UserSession {
     id: number;
@@ -48,11 +48,13 @@ export interface UserSession {
     email: string;
     nombre: string;
     rol: UserRole;
+    token?: string;
     unidad?: string;
     torre?: string;
 }
 
 let currentSession: UserSession | null = null;
+let handling401 = false;
 
 export const SessionStore = {
     getSession: (): UserSession | null => {
@@ -61,7 +63,12 @@ export const SessionStore = {
             const saved = window.localStorage.getItem('resiflow_session');
             if (saved) {
                 try {
-                    currentSession = JSON.parse(saved);
+                    const parsed: UserSession = JSON.parse(saved);
+                    if (parsed && parsed.rol !== 'EMPRESA' && !parsed.token) {
+                        window.localStorage.removeItem('resiflow_session');
+                        return null;
+                    }
+                    currentSession = parsed;
                     return currentSession;
                 } catch (e) {
                     return null;
@@ -69,6 +76,32 @@ export const SessionStore = {
             }
         }
         return null;
+    },
+    getToken: (): string | null => {
+        return SessionStore.getSession()?.token || null;
+    },
+    getAuthHeaders: (conJson: boolean = false): Record<string, string> => {
+        const headers: Record<string, string> = {};
+        if (conJson) headers['Content-Type'] = 'application/json';
+        const token = SessionStore.getToken();
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        return headers;
+    },
+    handleUnauthorized: (status: number, router?: any): boolean => {
+        if (status !== 401) return false;
+        if (!handling401) {
+            handling401 = true;
+            void SessionStore.logout().finally(() => {
+                ResiAlert.toast('Tu sesión expiró. Inicia sesión nuevamente.', 'ERROR');
+                if (router?.replace) {
+                    router.replace('/(auth)/login');
+                }
+                setTimeout(() => {
+                    handling401 = false;
+                }, 3000);
+            });
+        }
+        return true;
     },
     setSession: async (session: UserSession | null, recordar: boolean = true) => {
         currentSession = session;
@@ -93,13 +126,24 @@ export const SessionStore = {
         try {
             const saved = await AsyncStorage.getItem('resiflow_session');
             if (saved) {
-                currentSession = JSON.parse(saved);
+                const parsed: UserSession = JSON.parse(saved);
+                // Descarta sesiones antiguas sin JWT para evitar errores 401 en bucle
+                if (parsed && parsed.rol !== 'EMPRESA' && !parsed.token) {
+                    await SessionStore.logout();
+                    return null;
+                }
+                currentSession = parsed;
                 return currentSession;
             }
             if (Platform.OS === 'web' && typeof window !== 'undefined') {
                 const webSaved = window.localStorage.getItem('resiflow_session');
                 if (webSaved) {
-                    currentSession = JSON.parse(webSaved);
+                    const parsed: UserSession = JSON.parse(webSaved);
+                    if (parsed && parsed.rol !== 'EMPRESA' && !parsed.token) {
+                        await SessionStore.logout();
+                        return null;
+                    }
+                    currentSession = parsed;
                     return currentSession;
                 }
             }
@@ -579,6 +623,9 @@ export default function LoginScreen() {
                 if (savedSession.rol === 'ADMIN') {
                     router.replace('/(admin)/dashboard');
                     return;
+                } else if (savedSession.rol === 'SEGURIDAD') {
+                    router.replace('/(seguridad)' as any);
+                    return;
                 } else if (savedSession.rol === 'EMPRESA') {
                     if (Platform.OS === 'web') {
                         router.replace('/(empresa)/dashboard');
@@ -602,7 +649,12 @@ export default function LoginScreen() {
         };
     }, []);
 
-    const alIniciarSesion = async (idUsuario: number, esAdmin: boolean, idResidencial: number) => {
+    const alIniciarSesion = async (
+        idUsuario: number,
+        esAdmin: boolean,
+        idResidencial: number,
+        jwtToken: string
+    ) => {
         if (Platform.OS === 'web') return;
 
         try {
@@ -614,7 +666,10 @@ export default function LoginScreen() {
 
             await fetch(`${API_BASE}/notificaciones/suscribir`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${jwtToken}`,
+                },
                 body: JSON.stringify({
                     token: deviceToken,
                     topic: topicAsignado,
@@ -652,15 +707,16 @@ export default function LoginScreen() {
             });
 
             const responseText = await response.text();
-            let data;
+            let data: any;
             try {
                 data = JSON.parse(responseText);
             } catch (e) {
                 data = responseText;
             }
 
-            if (response.ok && data.exito !== false && data.usuario) {
+            if (response.ok && data?.success !== false && data?.exito !== false && data?.usuario && data?.token) {
                 const userDB = data.usuario;
+                const jwtToken: string = data.token;
                 const rolDB = String(userDB.rol || '').toUpperCase();
 
                 if ((rolDB === 'EMPRESA' || rolDB === 'EMPLEADO') && Platform.OS !== 'web') {
@@ -673,13 +729,25 @@ export default function LoginScreen() {
                 }
 
                 const esAdmin = rolDB === 'ADMIN';
+                const rolNormalizado: UserRole = esAdmin
+                    ? 'ADMIN'
+                    : rolDB === 'EMPRESA'
+                        ? 'EMPRESA'
+                        : rolDB === 'INQUILINO'
+                            ? 'INQUILINO'
+                            : rolDB === 'SEGURIDAD'
+                                ? 'SEGURIDAD'
+                                : 'PROPIETARIO';
                 const idResidencialActual = Number(userDB.idResidencial ?? userDB.id_residencial) || 1;
 
-                // Consultamos en la BD el nombre real del residencial asignado a este usuario
+                // Consultamos el nombre real del residencial usando el nuevo token JWT
                 let nombreResidencialBD = 'Residencial';
                 try {
                     const resCondo = await fetch(
-                        `${API_BASE}/residencial?idResidencial=${idResidencialActual}`
+                        `${API_BASE}/residencial?idResidencial=${idResidencialActual}`,
+                        {
+                            headers: { Authorization: `Bearer ${jwtToken}` },
+                        }
                     );
                     if (resCondo.ok) {
                         const condoData = await resCondo.json();
@@ -697,7 +765,8 @@ export default function LoginScreen() {
                         idResidencial: idResidencialActual,
                         email: userDB.username || userDB.usuario,
                         nombre: userDB.nombre,
-                        rol: esAdmin ? 'ADMIN' : rolDB === 'EMPRESA' ? 'EMPRESA' : 'PROPIETARIO',
+                        rol: rolNormalizado,
+                        token: jwtToken,
                         unidad: userDB.numApto ? `Apto. ${userDB.numApto}` : undefined,
                         torre: nombreResidencialBD,
                     },
@@ -706,10 +775,12 @@ export default function LoginScreen() {
 
                 ResiAlert.toast(`¡Bienvenido, ${userDB.nombre}! (${nombreResidencialBD})`, 'SUCCESS');
 
-                await alIniciarSesion(userDB.id, esAdmin, idResidencialActual);
+                await alIniciarSesion(userDB.id, esAdmin, idResidencialActual, jwtToken);
 
                 if (esAdmin) {
                     router.replace('/(admin)/dashboard');
+                } else if (rolNormalizado === 'SEGURIDAD') {
+                    router.replace('/(seguridad)' as any);
                 } else if (rolDB === 'EMPRESA') {
                     router.replace('/(empresa)/dashboard');
                 } else {
@@ -717,8 +788,9 @@ export default function LoginScreen() {
                 }
             } else {
                 const msg =
-                    data.mensaje ||
-                    (typeof data === 'string' ? data : 'Usuario o contraseña incorrectos.');
+                    data?.message ||
+                    data?.mensaje ||
+                    (typeof data === 'string' && data.trim() ? data : 'Usuario o contraseña incorrectos.');
                 setErrorMsg(msg);
                 ResiAlert.error('Acceso Denegado', msg);
             }
@@ -790,7 +862,7 @@ export default function LoginScreen() {
                         <View style={styles.brandHero}>
                             <View style={styles.badgePill}>
                                 <Text style={styles.badgePillText}>
-                                    ● SISTEMA DE GESTIÓN RESIDENCIAL V4.6.0
+                                    ● SISTEMA DE GESTIÓN RESIDENCIAL V5.4.0
                                 </Text>
                             </View>
                             <Text style={styles.heroTitle}>
