@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
     View,
     Text,
@@ -7,6 +7,7 @@ import {
     useWindowDimensions,
     Modal,
     ScrollView,
+    Platform,
 } from 'react-native';
 import { Slot, useRouter, usePathname } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -15,8 +16,8 @@ import {
     UserSession,
     ResiAlert,
     ResiAlertOverlay,
-    ResiAssistantWidget,
 } from '../(auth)/login';
+import { ResiAssistantWidget } from '../components/ResiAssistantWidget';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import * as Notifications from 'expo-notifications';
@@ -39,6 +40,16 @@ export default function PropietarioLayout() {
     const { width } = useWindowDimensions();
     const insets = useSafeAreaInsets();
     const isDesktop = width >= 900;
+
+    //ajuste para ios
+    const navBottomOffset =
+        Platform.OS === 'ios'
+            ? insets.bottom > 0
+                ? insets.bottom - 14 // ~20px en iPhone con Dynamic Island/Notch (justo encima de la barra Home)
+                : 12
+            : Math.max(insets.bottom + 10, 14); // Android / Web móvil
+
+    const ultimoNotifIdRef = useRef<number | null>(null);
 
     const { colors } = useAppTheme();
 
@@ -87,7 +98,21 @@ export default function PropietarioLayout() {
             if (ruta) router.push(ruta as any);
         });
 
+        if (Platform.OS !== 'web') {
+            void (async () => {
+                const { status } = await Notifications.getPermissionsAsync();
+                if (status !== 'granted') {
+                    await Notifications.requestPermissionsAsync();
+                }
+            })();
+        }
+
+        const pollInterval = setInterval(() => {
+            void cargarNotificaciones(current.id, current.idResidencial);
+        }, 20000);
+
         return () => {
+            clearInterval(pollInterval);
             subscription.remove();
             responseSubscription.remove();
         };
@@ -157,6 +182,23 @@ export default function PropietarioLayout() {
                 const ordenadas = Array.isArray(personales)
                     ? personales.slice().sort((a: any, b: any) => b.id - a.id)
                     : [];
+
+                const maxId = ordenadas[0]?.id ?? 0;
+                if (ultimoNotifIdRef.current !== null && maxId > ultimoNotifIdRef.current) {
+                    const nueva = ordenadas[0];
+                    if (Platform.OS !== 'web') {
+                        void Notifications.scheduleNotificationAsync({
+                            content: {
+                                title: nueva.titulo || 'ResiFlow',
+                                body: nueva.detalle || 'Tienes una nueva notificación',
+                                data: { ruta: nueva.ruta },
+                                sound: true,
+                            },
+                            trigger: null,
+                        });
+                    }
+                }
+                ultimoNotifIdRef.current = maxId;
                 setNotificaciones(ordenadas);
             }
         } catch (error) {
@@ -353,7 +395,7 @@ export default function PropietarioLayout() {
                     </View>
                 </View>
 
-                <View style={[{ flex: 1 }, !isDesktop && { paddingBottom: Math.max(insets.bottom + 85, 100) }]}>
+                <View style={[{ flex: 1 }, !isDesktop && { paddingBottom: navBottomOffset + 70 }]}>
                     <Slot />
                 </View>
 
@@ -363,7 +405,7 @@ export default function PropietarioLayout() {
                             styles.bottomNav,
                             {
                                 backgroundColor: colors.card,
-                                bottom: Math.max(insets.bottom + 15, 20),
+                                bottom: navBottomOffset,
                                 borderColor: colors.border,
                             },
                         ]}
@@ -537,17 +579,17 @@ const styles = StyleSheet.create({
         position: 'absolute',
         left: 14,
         right: 14,
-        height: 70,
-        borderRadius: 35,
+        height: 62,
+        borderRadius: 31,
         borderWidth: 1,
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        paddingHorizontal: 14,
+        paddingHorizontal: 12,
         shadowColor: '#000',
-        shadowOffset: { width: 0, height: 10 },
+        shadowOffset: { width: 0, height: 8 },
         shadowOpacity: 0.1,
-        shadowRadius: 20,
+        shadowRadius: 16,
         elevation: 12,
     },
     bottomNavItem: {

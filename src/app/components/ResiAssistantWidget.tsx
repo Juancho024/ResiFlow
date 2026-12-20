@@ -23,6 +23,7 @@ import {
     ResiAlert,
     AppPreferences,
 } from '../../app/(auth)/login';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const API_BASE = 'https://www.jrtechnology.duckdns.org/systemmanager/api';
 const AI_API_BASE = 'https://www.jrtechnology.duckdns.org/ai/api';
@@ -282,6 +283,17 @@ export function ResiAssistantWidget({
 }) {
     const { width } = useWindowDimensions();
     const isDesktop = width >= 900;
+
+
+    //ajuste para ios
+    const insets = useSafeAreaInsets();
+    const navBottomOffset =
+        Platform.OS === 'ios'
+            ? insets.bottom > 0
+                ? insets.bottom - 14
+                : 12
+            : Math.max(insets.bottom + 10, 14);
+
     const { colors, darkMode } = useAppTheme();
 
     const sessionActual = SessionStore.getSession();
@@ -1250,11 +1262,11 @@ SOLICITUD DEL USUARIO:
                         styles.fabButton,
                         { borderColor: colors.primary, shadowColor: colors.primary },
                         !isDesktop && {
-                            bottom: 140,
-                            right: 18,
-                            width: 56,
-                            height: 56,
-                            borderRadius: 28,
+                            bottom: navBottomOffset + 74,
+                            right: 16,
+                            width: 50,
+                            height: 50,
+                            borderRadius: 25,
                         },
                     ]}
                     activeOpacity={0.88}
@@ -1265,15 +1277,15 @@ SOLICITUD DEL USUARIO:
                             styles.fabInnerGlow,
                             { backgroundColor: colors.primary },
                             !isDesktop && {
-                                width: 44,
-                                height: 44,
-                                borderRadius: 22,
+                                width: 40,
+                                height: 40,
+                                borderRadius: 20,
                             },
                         ]}
                     >
                         <MaterialCommunityIcons
                             name="shimmer"
-                            size={isDesktop ? 26 : 23}
+                            size={isDesktop ? 26 : 21}
                             color="#FFFFFF"
                         />
                     </View>
