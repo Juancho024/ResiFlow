@@ -18,10 +18,15 @@ import { SessionStore, ResiAlert, UserSession } from '../(auth)/login';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
+import * as Print from 'expo-print';
+import * as Sharing from 'expo-sharing';
 
 const MEDIA_BASE = 'https://www.jrtechnology.duckdns.org';
 const API_BASE = `${MEDIA_BASE}/systemmanager/api`;
 const ITEMS_POR_PAGINA = 6;
+
+type TipoCuentaPago = 'MANTENIMIENTO' | 'GAS' | 'EXTRAORDINARIO';
+type EstadoPago = 'PENDIENTE_VALIDACION' | 'APROBADO' | 'RECHAZADO';
 
 interface Propietario {
     id: number;
@@ -41,9 +46,11 @@ interface Pago {
     metodoPago: string;
     concepto: string;
     comprobanteUrl?: string | null;
-    tipoCuenta: 'MANTENIMIENTO' | 'GAS' | 'EXTRAORDINARIO';
+    tipoCuenta: TipoCuentaPago;
     idCargoUnidad?: number | null;
-    estado: 'PENDIENTE_VALIDACION' | 'APROBADO' | 'RECHAZADO';
+    grupoPago?: string | null;
+    montoTransferencia?: number | null;
+    estado: EstadoPago;
 }
 
 interface CargoUnidadItem {
@@ -83,6 +90,22 @@ interface CargoResumen {
     unidades: CargoUnidadItem[];
 }
 
+interface SplitPartidaForm {
+    uid: string;
+    tipoCuenta: TipoCuentaPago;
+    idCargoUnidad: number | null;
+    monto: string;
+    concepto: string;
+}
+
+const crearPartidaVacia = (tipoCuenta: TipoCuentaPago = 'EXTRAORDINARIO'): SplitPartidaForm => ({
+    uid: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    tipoCuenta,
+    idCargoUnidad: null,
+    monto: '',
+    concepto: '',
+});
+
 const resolverUrlImagen = (ruta: string | null | undefined): string | null => {
     if (!ruta || !ruta.trim()) return null;
     const limpia = ruta.trim();
@@ -110,6 +133,23 @@ const determinarTorreSimple = (aptoStr: string): string => {
     return match && match[1] ? `Torre ${match[1]}` : 'Torre A';
 };
 
+const escapeHtml = (valor: any): string =>
+    String(valor ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+
+const formatRD = (num: number): string =>
+    `RD$ ${Number(num || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const etiquetaTipoCuenta = (tipo: TipoCuentaPago): string => {
+    if (tipo === 'EXTRAORDINARIO') return 'Servicio / Reparación';
+    if (tipo === 'GAS') return 'Gas GLP';
+    return 'Mantenimiento';
+};
+
 export default function FinanzasScreen() {
     const router = useRouter();
     const insets = useSafeAreaInsets();
@@ -132,15 +172,43 @@ export default function FinanzasScreen() {
     const [modalVisible, setModalVisible] = useState(false);
     const [pagoEditando, setPagoEditando] = useState<Pago | null>(null);
     const [formPropId, setFormPropId] = useState<number | null>(null);
-    const [formTipoCuenta, setFormTipoCuenta] = useState<'MANTENIMIENTO' | 'GAS' | 'EXTRAORDINARIO'>('MANTENIMIENTO');
+    const [formTipoCuenta, setFormTipoCuenta] = useState<TipoCuentaPago>('MANTENIMIENTO');
     const [formCargoUnidadId, setFormCargoUnidadId] = useState<number | null>(null);
     const [formMonto, setFormMonto] = useState('');
     const [formMetodo, setFormMetodo] = useState<string>('EFECTIVO');
     const [formConcepto, setFormConcepto] = useState('');
-    const [formEstado, setFormEstado] = useState<'PENDIENTE_VALIDACION' | 'APROBADO' | 'RECHAZADO'>('APROBADO');
+    const [formEstado, setFormEstado] = useState<EstadoPago>('APROBADO');
     const [formVoucher, setFormVoucher] = useState<string | null>(null);
     const [soloReclasificar, setSoloReclasificar] = useState(true);
     const [dropdownAbierto, setDropdownAbierto] = useState(false);
+
+    // FASE 1: Modal Transferencia Dividida (Nueva o Dividir Existente)
+    const [modalSplitVisible, setModalSplitVisible] = useState(false);
+    const [guardandoSplit, setGuardandoSplit] = useState(false);
+    const [pagoADividir, setPagoADividir] = useState<Pago | null>(null);
+    const [splitPropId, setSplitPropId] = useState<number | null>(null);
+    const [splitDropdownAbierto, setSplitDropdownAbierto] = useState(false);
+    const [splitMontoTotal, setSplitMontoTotal] = useState('');
+    const [splitMetodo, setSplitMetodo] = useState<string>('TRANSFERENCIA');
+    const [splitEstado, setSplitEstado] = useState<EstadoPago>('APROBADO');
+    const [splitVoucher, setSplitVoucher] = useState<string | null>(null);
+    const [splitPartidas, setSplitPartidas] = useState<SplitPartidaForm[]>([
+        crearPartidaVacia('MANTENIMIENTO'),
+        crearPartidaVacia('EXTRAORDINARIO'),
+    ]);
+
+    // FASE 2: Modal Exportador PDF de Vouchers
+    const [modalPdfVisible, setModalPdfVisible] = useState(false);
+    const [generandoPdf, setGenerandoPdf] = useState(false);
+    const [pdfAlcanceProp, setPdfAlcanceProp] = useState<'TODOS' | 'UNO'>('TODOS');
+    const [pdfPropId, setPdfPropId] = useState<number | null>(null);
+    const [pdfPropDropdown, setPdfPropDropdown] = useState(false);
+    const [pdfTipoCuenta, setPdfTipoCuenta] = useState<'TODOS' | TipoCuentaPago>('TODOS');
+    const [pdfEstado, setPdfEstado] = useState<'APROBADO' | 'TODOS' | 'PENDIENTE_VALIDACION'>('APROBADO');
+    const [pdfSoloConImagen, setPdfSoloConImagen] = useState(false);
+    const [pdfIncluirFotos, setPdfIncluirFotos] = useState(true);
+    const [pdfFechaDesde, setPdfFechaDesde] = useState('');
+    const [pdfFechaHasta, setPdfFechaHasta] = useState('');
 
     // Modal Visor Voucher / Soporte
     const [visorAbierto, setVisorAbierto] = useState(false);
@@ -213,7 +281,7 @@ export default function FinanzasScreen() {
                     else metodoNorm = 'TRANSFERENCIA';
 
                     const rawTipo = String(p.tipoCuenta || '').toUpperCase().trim();
-                    const tipoNorm: 'MANTENIMIENTO' | 'GAS' | 'EXTRAORDINARIO' =
+                    const tipoNorm: TipoCuentaPago =
                         rawTipo === 'EXTRAORDINARIO' || p.idCargoUnidad
                             ? 'EXTRAORDINARIO'
                             : rawTipo === 'GAS' || String(p.concepto || '').toLowerCase().includes('gas')
@@ -225,7 +293,9 @@ export default function FinanzasScreen() {
                         comprobanteUrl: p.comprobanteUrl && String(p.comprobanteUrl).trim() ? p.comprobanteUrl : null,
                         tipoCuenta: tipoNorm,
                         idCargoUnidad: p.idCargoUnidad ?? null,
-                        estado: estadoNorm,
+                        grupoPago: p.grupoPago && String(p.grupoPago).trim() ? String(p.grupoPago).trim() : null,
+                        montoTransferencia: p.montoTransferencia != null ? Number(p.montoTransferencia) : null,
+                        estado: estadoNorm as EstadoPago,
                         metodoPago: metodoNorm,
                     };
                 });
@@ -252,6 +322,16 @@ export default function FinanzasScreen() {
         return map;
     }, [propietarios]);
 
+    const conteoPorGrupoPago = useMemo(() => {
+        const map = new Map<string, number>();
+        pagos.forEach((p) => {
+            if (p.grupoPago) {
+                map.set(p.grupoPago, (map.get(p.grupoPago) || 0) + 1);
+            }
+        });
+        return map;
+    }, [pagos]);
+
     const torresDisponibles = useMemo(() => {
         const setTorres = new Set<string>();
         propietarios.forEach((p) => {
@@ -261,12 +341,12 @@ export default function FinanzasScreen() {
         return Array.from(setTorres).sort();
     }, [propietarios]);
 
-    const cargosDisponiblesParaPropietario = useMemo(() => {
-        if (!formPropId) return [];
+    const obtenerCargosParaProp = (propId: number | null) => {
+        if (!propId) return [];
         const lista: Array<{ idCargoUnidad: number; titulo: string; pendiente: number; estado: string }> = [];
         cargosResumen.forEach((resumen) => {
             if (resumen.cargo.estado === 'CANCELADO') return;
-            const u = resumen.unidades.find((x) => Number(x.idPropietario) === Number(formPropId));
+            const u = resumen.unidades.find((x) => Number(x.idPropietario) === Number(propId));
             if (u) {
                 const pend = Math.max(0, Number(u.montoAsignado || 0) - Number(u.montoPagado || 0));
                 lista.push({
@@ -278,7 +358,17 @@ export default function FinanzasScreen() {
             }
         });
         return lista;
-    }, [cargosResumen, formPropId]);
+    };
+
+    const cargosDisponiblesParaPropietario = useMemo(
+        () => obtenerCargosParaProp(formPropId),
+        [cargosResumen, formPropId]
+    );
+
+    const cargosDisponiblesParaSplit = useMemo(
+        () => obtenerCargosParaProp(splitPropId),
+        [cargosResumen, splitPropId]
+    );
 
     // Solo permite reclasificar sin tocar balance cuando se migra un pago viejo APROBADO desde MANTENIMIENTO hacia SERVICIO o GAS
     const mostrarSwitchReclasificar = useMemo(() => {
@@ -289,6 +379,78 @@ export default function FinanzasScreen() {
         const montoNum = Number(formMonto);
         return Number.isFinite(montoNum) && Math.abs(montoNum - Number(pagoEditando.monto)) <= 0.001;
     }, [pagoEditando, formEstado, formMonto, formTipoCuenta]);
+
+    // Cálculos en vivo para Transferencia Dividida
+    const resumenSplit = useMemo(() => {
+        const sumaPartidas = splitPartidas.reduce((acc, item) => {
+            const val = parseFloat(item.monto);
+            return acc + (Number.isFinite(val) && val > 0 ? val : 0);
+        }, 0);
+        const totalObjetivo = parseFloat(splitMontoTotal);
+        const tieneObjetivo = Number.isFinite(totalObjetivo) && totalObjetivo > 0;
+        const diferencia = tieneObjetivo ? Number((totalObjetivo - sumaPartidas).toFixed(2)) : 0;
+        const cuadraExacto = !tieneObjetivo || Math.abs(diferencia) <= 0.05;
+        return {
+            sumaPartidas: Number(sumaPartidas.toFixed(2)),
+            totalObjetivo: tieneObjetivo ? Number(totalObjetivo.toFixed(2)) : sumaPartidas,
+            tieneObjetivo,
+            diferencia,
+            cuadraExacto,
+        };
+    }, [splitPartidas, splitMontoTotal]);
+
+    // Preview en vivo para Exportación PDF de Vouchers
+    const pagosFiltradosParaPdf = useMemo(() => {
+        const desde = pdfFechaDesde.trim();
+        const hasta = pdfFechaHasta.trim();
+
+        return pagos.filter((p) => {
+            if (pdfAlcanceProp === 'UNO') {
+                if (!pdfPropId || Number(p.idPropietario) !== Number(pdfPropId)) return false;
+            }
+            if (pdfTipoCuenta !== 'TODOS' && p.tipoCuenta !== pdfTipoCuenta) return false;
+            if (pdfEstado !== 'TODOS' && p.estado !== pdfEstado) return false;
+            if (pdfSoloConImagen && !resolverUrlImagen(p.comprobanteUrl)) return false;
+
+            const fechaSoloDia = String(p.fechaPago || '').split('T')[0].trim();
+            if (desde && fechaSoloDia && fechaSoloDia < desde) return false;
+            if (hasta && fechaSoloDia && fechaSoloDia > hasta) return false;
+            return true;
+        });
+    }, [pagos, pdfAlcanceProp, pdfPropId, pdfTipoCuenta, pdfEstado, pdfSoloConImagen, pdfFechaDesde, pdfFechaHasta]);
+
+    const resumenPdf = useMemo(() => {
+        let totalGeneral = 0;
+        let totalMant = 0;
+        let totalExtra = 0;
+        let totalGas = 0;
+        let conImagen = 0;
+        const vouchersUnicos = new Set<string>();
+
+        pagosFiltradosParaPdf.forEach((p) => {
+            const m = Number(p.monto || 0);
+            totalGeneral += m;
+            if (p.tipoCuenta === 'EXTRAORDINARIO') totalExtra += m;
+            else if (p.tipoCuenta === 'GAS') totalGas += m;
+            else totalMant += m;
+
+            const url = resolverUrlImagen(p.comprobanteUrl);
+            if (url) {
+                conImagen += 1;
+                vouchersUnicos.add(url);
+            }
+        });
+
+        return {
+            cantidad: pagosFiltradosParaPdf.length,
+            conImagen,
+            vouchersUnicos: vouchersUnicos.size,
+            totalGeneral,
+            totalMant,
+            totalExtra,
+            totalGas,
+        };
+    }, [pagosFiltradosParaPdf]);
 
     const unidadesImpactadasPreview = useMemo(() => {
         if (cargoAlcance === 'TODOS') return propietarios.length;
@@ -339,6 +501,717 @@ export default function FinanzasScreen() {
         setSoloReclasificar(false);
         setDropdownAbierto(false);
         setModalVisible(true);
+    };
+
+    // FASE 1: Abrir Modal Transferencia Dividida (Nuevo)
+    const abrirModalNuevoSplit = () => {
+        setPagoADividir(null);
+        setSplitPropId(null);
+        setSplitDropdownAbierto(false);
+        setSplitMontoTotal('');
+        setSplitMetodo('TRANSFERENCIA');
+        setSplitEstado('APROBADO');
+        setSplitVoucher(null);
+        setSplitPartidas([
+            { ...crearPartidaVacia('MANTENIMIENTO'), concepto: 'Pago Mantenimiento' },
+            crearPartidaVacia('EXTRAORDINARIO'),
+        ]);
+        setModalSplitVisible(true);
+    };
+
+    // FASE 1: Abrir Modal para Dividir un Pago Existente
+    const abrirModalDividirExistente = (pago: Pago) => {
+        const p = mapaPropietarios.get(pago.idPropietario);
+        const sufijo = p ? ` - Apto ${p.apto}` : '';
+        setPagoADividir(pago);
+        setSplitPropId(pago.idPropietario);
+        setSplitDropdownAbierto(false);
+        setSplitMontoTotal(String(pago.monto));
+        setSplitMetodo(pago.metodoPago || 'TRANSFERENCIA');
+        setSplitEstado('APROBADO');
+        setSplitVoucher(resolverUrlImagen(pago.comprobanteUrl));
+        setSplitPartidas([
+            {
+                ...crearPartidaVacia(pago.tipoCuenta || 'MANTENIMIENTO'),
+                idCargoUnidad: pago.idCargoUnidad ?? null,
+                monto: '',
+                concepto: pago.concepto || `Pago Mantenimiento${sufijo}`,
+            },
+            {
+                ...crearPartidaVacia('EXTRAORDINARIO'),
+                monto: '',
+                concepto: `Servicio extraordinario${sufijo}`,
+            },
+        ]);
+        setModalSplitVisible(true);
+    };
+
+    const actualizarPartidaSplit = (uid: string, cambios: Partial<SplitPartidaForm>) => {
+        setSplitPartidas((prev) => prev.map((item) => (item.uid === uid ? { ...item, ...cambios } : item)));
+    };
+
+    const agregarPartidaSplit = () => {
+        setSplitPartidas((prev) => [...prev, crearPartidaVacia('EXTRAORDINARIO')]);
+    };
+
+    const eliminarPartidaSplit = (uid: string) => {
+        const minimo = pagoADividir ? 2 : 1;
+        if (splitPartidas.length <= minimo) {
+            ResiAlert.warning(
+                'Mínimo de Partidas',
+                pagoADividir
+                    ? 'Para dividir una transferencia existente necesitas al menos 2 partidas.'
+                    : 'Debe haber al menos 1 partida.'
+            );
+            return;
+        }
+        setSplitPartidas((prev) => prev.filter((item) => item.uid !== uid));
+    };
+
+    const asignarRestanteAPartida = (uid: string) => {
+        const totalObj = parseFloat(splitMontoTotal);
+        if (!Number.isFinite(totalObj) || totalObj <= 0) return;
+        const sumaOtras = splitPartidas.reduce((acc, item) => {
+            if (item.uid === uid) return acc;
+            const v = parseFloat(item.monto);
+            return acc + (Number.isFinite(v) && v > 0 ? v : 0);
+        }, 0);
+        const restante = Math.max(0, Number((totalObj - sumaOtras).toFixed(2)));
+        actualizarPartidaSplit(uid, { monto: restante > 0 ? restante.toFixed(2) : '' });
+    };
+
+    const guardarPagoDividido = async () => {
+        if (!splitPropId) {
+            ResiAlert.warning('Falta Propietario', 'Selecciona el apartamento / propietario que realizó la transferencia.');
+            return;
+        }
+        if (pagoADividir && splitPartidas.length < 2) {
+            ResiAlert.warning('Mínimo 2 Partidas', 'Para dividir un pago existente debes definir al menos 2 conceptos.');
+            return;
+        }
+
+        const partidasPayload: Array<{
+            tipoCuenta: TipoCuentaPago;
+            idCargoUnidad: number | null;
+            monto: number;
+            concepto: string;
+        }> = [];
+
+        for (let i = 0; i < splitPartidas.length; i++) {
+            const item = splitPartidas[i];
+            const montoNum = parseFloat(item.monto);
+            if (!Number.isFinite(montoNum) || montoNum <= 0) {
+                ResiAlert.warning('Monto Inválido', `Revisa el monto de la partida #${i + 1}: debe ser mayor a RD$ 0.00.`);
+                return;
+            }
+            if (!item.concepto.trim()) {
+                ResiAlert.warning('Concepto Vacío', `Escribe un concepto claro para la partida #${i + 1}.`);
+                return;
+            }
+            partidasPayload.push({
+                tipoCuenta: item.tipoCuenta,
+                idCargoUnidad: item.tipoCuenta === 'EXTRAORDINARIO' ? item.idCargoUnidad : null,
+                monto: Number(montoNum.toFixed(2)),
+                concepto: item.concepto.trim(),
+            });
+        }
+
+        if (resumenSplit.tieneObjetivo && !resumenSplit.cuadraExacto) {
+            ResiAlert.warning(
+                'La suma no cuadra',
+                `Las partidas suman ${formatRD(resumenSplit.sumaPartidas)}, pero el total de la transferencia es ${formatRD(resumenSplit.totalObjetivo)} (diferencia: ${formatRD(Math.abs(resumenSplit.diferencia))}).`
+            );
+            return;
+        }
+
+        setGuardandoSplit(true);
+        try {
+            const base64Nuevo = extraerBase64Nuevo(splitVoucher);
+            const payload: Record<string, any> = {
+                idResidencial,
+                idPropietario: splitPropId,
+                fechaPago: pagoADividir ? pagoADividir.fechaPago : new Date().toISOString(),
+                metodoPago: splitMetodo,
+                estado: splitEstado,
+                montoTotal: resumenSplit.tieneObjetivo ? resumenSplit.totalObjetivo : resumenSplit.sumaPartidas,
+                partidas: partidasPayload,
+            };
+
+            if (base64Nuevo) {
+                payload.comprobanteImgBase64 = base64Nuevo;
+            } else if (pagoADividir && splitVoucher === null && pagoADividir.comprobanteUrl) {
+                payload.comprobanteUrl = '';
+            } else if (pagoADividir?.comprobanteUrl) {
+                payload.comprobanteUrl = pagoADividir.comprobanteUrl;
+            }
+
+            const url = pagoADividir
+                ? `${API_BASE}/pagos/${pagoADividir.id}/dividir`
+                : `${API_BASE}/pagos/dividido`;
+
+            const res = await fetch(url, {
+                method: 'POST',
+                headers: SessionStore.getAuthHeaders(true),
+                body: JSON.stringify(payload),
+            });
+
+            if (SessionStore.handleUnauthorized(res.status, router)) return;
+
+            if (res.ok) {
+                setModalSplitVisible(false);
+                await cargarDatos();
+                ResiAlert.success(
+                    pagoADividir ? 'Transferencia Dividida' : 'Pago Dividido Registrado',
+                    `Se aplicó la transferencia de ${getPropInfo(splitPropId)} por ${formatRD(resumenSplit.sumaPartidas)} en ${partidasPayload.length} conceptos separados compartiendo el mismo comprobante.`
+                );
+            } else {
+                const errData = await res.json().catch(() => null);
+                ResiAlert.error(
+                    'No se pudo dividir',
+                    errData?.message || 'Verifica que el backend actualizado con /api/pagos/dividido ya esté desplegado.'
+                );
+            }
+        } catch (error) {
+            console.error('Error guardando pago dividido:', error);
+            ResiAlert.error('Error de Conexión', 'No se pudo conectar con el servidor para registrar el pago dividido.');
+        } finally {
+            setGuardandoSplit(false);
+        }
+    };
+
+    // FASE 2: Abrir Modal PDF y Generar HTML/PDF
+    const abrirModalExportarPdf = () => {
+        setPdfAlcanceProp('TODOS');
+        setPdfPropId(propietarios[0]?.id ?? null);
+        setPdfPropDropdown(false);
+        setPdfTipoCuenta('TODOS');
+        setPdfEstado('APROBADO');
+        setPdfSoloConImagen(false);
+        setPdfIncluirFotos(true);
+        setPdfFechaDesde('');
+        setPdfFechaHasta('');
+        setModalPdfVisible(true);
+    };
+
+    const construirHtmlPdfVouchers = (): string => {
+        const nombreRes = session?.torre || `Residencial #${idResidencial}`;
+        const fechaHoy = new Date().toLocaleString('es-DO', {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+        });
+
+        const filtroPropTxt =
+            pdfAlcanceProp === 'UNO' && pdfPropId
+                ? getPropInfo(pdfPropId)
+                : `Todos los Propietarios (${propietarios.length} unidades)`;
+        const filtroCuentaTxt =
+            pdfTipoCuenta === 'TODOS'
+                ? 'Todas las cuentas (Mantenimiento, Servicios Extraordinarios y Gas GLP)'
+                : `Solo ${etiquetaTipoCuenta(pdfTipoCuenta)}`;
+        const filtroEstadoTxt =
+            pdfEstado === 'TODOS'
+                ? 'Todos los estados'
+                : pdfEstado === 'APROBADO'
+                    ? 'Solo Aprobados'
+                    : 'Solo Por Validar';
+        const filtroRangoTxt =
+            pdfFechaDesde.trim() || pdfFechaHasta.trim()
+                ? `${pdfFechaDesde.trim() || 'Inicio'} hasta ${pdfFechaHasta.trim() || 'Hoy'}`
+                : 'Histórico completo (Todos los tiempos)';
+
+        // Agrupar por propietario ordenado por apartamento
+        const gruposProp = new Map<number, Pago[]>();
+        pagosFiltradosParaPdf.forEach((p) => {
+            const arr = gruposProp.get(p.idPropietario) || [];
+            arr.push(p);
+            gruposProp.set(p.idPropietario, arr);
+        });
+
+        const entradasOrdenadas = Array.from(gruposProp.entries()).sort((a, b) => {
+            const pA = mapaPropietarios.get(a[0])?.apto || '';
+            const pB = mapaPropietarios.get(b[0])?.apto || '';
+            return pA.localeCompare(pB, 'es', { numeric: true });
+        });
+
+        const bloquesPorPropietarioHtml = entradasOrdenadas
+            .map(([idProp, listaProp]) => {
+                const prop = mapaPropietarios.get(idProp);
+                const tituloProp = prop
+                    ? `Apto ${escapeHtml(prop.apto)} — ${escapeHtml(prop.nombre)}`
+                    : `Propietario #${idProp}`;
+
+                const subtotalProp = listaProp.reduce((acc, x) => acc + Number(x.monto || 0), 0);
+                const subMant = listaProp
+                    .filter((x) => x.tipoCuenta === 'MANTENIMIENTO')
+                    .reduce((acc, x) => acc + Number(x.monto || 0), 0);
+                const subExtra = listaProp
+                    .filter((x) => x.tipoCuenta === 'EXTRAORDINARIO')
+                    .reduce((acc, x) => acc + Number(x.monto || 0), 0);
+                const subGas = listaProp
+                    .filter((x) => x.tipoCuenta === 'GAS')
+                    .reduce((acc, x) => acc + Number(x.monto || 0), 0);
+
+                // Orden cronológico descendente (más reciente primero)
+                const ordenados = [...listaProp].sort((x, y) => {
+                    const fx = String(x.fechaPago || '');
+                    const fy = String(y.fechaPago || '');
+                    return fy.localeCompare(fx) || y.id - x.id;
+                });
+
+                // Agrupamos los pagos con mismo grupoPago para no duplicar la misma imagen de voucher 3 veces
+                interface BloqueComprobante {
+                    key: string;
+                    esDividido: boolean;
+                    grupoPago: string | null;
+                    montoTransferencia: number | null;
+                    items: Pago[];
+                    voucherUrl: string | null;
+                }
+
+                const bloquesMap = new Map<string, BloqueComprobante>();
+                ordenados.forEach((pago) => {
+                    const key = pago.grupoPago ? `GRP_${pago.grupoPago}` : `SINGLE_${pago.id}`;
+                    const existente = bloquesMap.get(key);
+                    if (existente) {
+                        existente.items.push(pago);
+                        if (!existente.voucherUrl) existente.voucherUrl = resolverUrlImagen(pago.comprobanteUrl);
+                    } else {
+                        bloquesMap.set(key, {
+                            key,
+                            esDividido: Boolean(pago.grupoPago),
+                            grupoPago: pago.grupoPago ?? null,
+                            montoTransferencia: pago.montoTransferencia ?? null,
+                            items: [pago],
+                            voucherUrl: resolverUrlImagen(pago.comprobanteUrl),
+                        });
+                    }
+                });
+
+                const filasTablaHtml = ordenados
+                    .map((p) => {
+                        const badgeClass =
+                            p.tipoCuenta === 'EXTRAORDINARIO'
+                                ? 'pill-extra'
+                                : p.tipoCuenta === 'GAS'
+                                    ? 'pill-gas'
+                                    : 'pill-mant';
+                        const estClass =
+                            p.estado === 'APROBADO'
+                                ? 'st-ok'
+                                : p.estado === 'RECHAZADO'
+                                    ? 'st-err'
+                                    : 'st-warn';
+                        return `
+                            <tr>
+                                <td>#${p.id}</td>
+                                <td>${escapeHtml(String(p.fechaPago || '').split('T')[0] || 'Sin fecha')}</td>
+                                <td><span class="pill ${badgeClass}">${escapeHtml(etiquetaTipoCuenta(p.tipoCuenta))}</span></td>
+                                <td>${escapeHtml(p.concepto)}${p.grupoPago ? `<br/><span class="muted-xs">Transferencia dividida (${escapeHtml(p.grupoPago)})</span>` : ''}</td>
+                                <td>${escapeHtml(p.metodoPago)}</td>
+                                <td><span class="st ${estClass}">${escapeHtml(p.estado.replace('_', ' '))}</span></td>
+                                <td class="num">${escapeHtml(formatRD(p.monto))}</td>
+                            </tr>
+                        `;
+                    })
+                    .join('');
+
+                const tarjetasVouchersHtml = Array.from(bloquesMap.values())
+                    .map((blq) => {
+                        const primero = blq.items[0];
+                        const fechaStr = String(primero.fechaPago || '').split('T')[0] || 'Sin fecha';
+                        const sumaBloque = blq.items.reduce((a, x) => a + Number(x.monto || 0), 0);
+
+                        const desgloseLineas = blq.items
+                            .map((it) => {
+                                const badgeClass =
+                                    it.tipoCuenta === 'EXTRAORDINARIO'
+                                        ? 'pill-extra'
+                                        : it.tipoCuenta === 'GAS'
+                                            ? 'pill-gas'
+                                            : 'pill-mant';
+                                return `
+                                    <div class="split-line">
+                                        <div>
+                                            <span class="pill ${badgeClass}">${escapeHtml(etiquetaTipoCuenta(it.tipoCuenta))}</span>
+                                            <strong style="margin-left:6px;">#${it.id}</strong> — ${escapeHtml(it.concepto)}
+                                        </div>
+                                        <div class="split-amt">${escapeHtml(formatRD(it.monto))}</div>
+                                    </div>
+                                `;
+                            })
+                            .join('');
+
+                        const imgSection = pdfIncluirFotos
+                            ? blq.voucherUrl
+                                ? `<div class="img-box"><img src="${escapeHtml(blq.voucherUrl)}" alt="Comprobante" /></div>`
+                                : `<div class="no-img-box">Transacción registrada en ${escapeHtml(primero.metodoPago)} sin imagen de voucher adjunta.</div>`
+                            : '';
+
+                        return `
+                            <div class="voucher-card">
+                                <div class="voucher-card-head">
+                                    <div>
+                                        <div class="vc-title">
+                                            ${blq.esDividido ? `Transferencia Dividida (${blq.items.length} partida${blq.items.length > 1 ? 's' : ''})` : `Comprobante #${primero.id}`}
+                                        </div>
+                                        <div class="vc-meta">
+                                            ${tituloProp} • Fecha: ${escapeHtml(fechaStr)} • Método: ${escapeHtml(primero.metodoPago)} • Estado: ${escapeHtml(primero.estado.replace('_', ' '))}
+                                        </div>
+                                    </div>
+                                    <div class="vc-total">
+                                        <div class="vc-total-val">${escapeHtml(formatRD(sumaBloque))}</div>
+                                        ${blq.esDividido && blq.montoTransferencia && Math.abs(blq.montoTransferencia - sumaBloque) > 0.05
+                            ? `<div class="muted-xs">Total voucher: ${escapeHtml(formatRD(blq.montoTransferencia))}</div>`
+                            : ''}
+                                    </div>
+                                </div>
+                                <div class="split-lines-wrap">${desgloseLineas}</div>
+                                ${imgSection}
+                            </div>
+                        `;
+                    })
+                    .join('');
+
+                return `
+                    <section class="owner-section">
+                        <div class="owner-banner">
+                            <div>
+                                <h2>${tituloProp}</h2>
+                                <p>${listaProp.length} pago(s) • Mant: ${escapeHtml(formatRD(subMant))} | Servicios: ${escapeHtml(formatRD(subExtra))} | Gas: ${escapeHtml(formatRD(subGas))}</p>
+                            </div>
+                            <div class="owner-total">${escapeHtml(formatRD(subtotalProp))}</div>
+                        </div>
+
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th style="width:52px;">ID</th>
+                                    <th style="width:86px;">Fecha</th>
+                                    <th style="width:120px;">Cuenta</th>
+                                    <th>Concepto</th>
+                                    <th style="width:92px;">Método</th>
+                                    <th style="width:92px;">Estado</th>
+                                    <th style="width:104px;text-align:right;">Monto</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${filasTablaHtml}
+                            </tbody>
+                        </table>
+
+                        ${pdfIncluirFotos ? `<div class="vouchers-grid">${tarjetasVouchersHtml}</div>` : ''}
+                    </section>
+                `;
+            })
+            .join('');
+
+        return `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<title>Reporte de Vouchers - ${escapeHtml(nombreRes)}</title>
+<style>
+    * { box-sizing: border-box; }
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        color: #0F172A;
+        background: #FFFFFF;
+        margin: 0;
+        padding: 24px;
+        font-size: 12px;
+        line-height: 1.45;
+    }
+    .doc-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        border-bottom: 3px solid #1E1B4B;
+        padding-bottom: 14px;
+        margin-bottom: 18px;
+        gap: 16px;
+    }
+    .doc-brand { font-size: 11px; font-weight: 800; letter-spacing: 1px; color: #4F46E5; text-transform: uppercase; }
+    .doc-title { font-size: 22px; font-weight: 900; margin: 4px 0 4px 0; color: #0F172A; }
+    .doc-sub { font-size: 12px; color: #475569; margin: 0; }
+    .doc-meta-box {
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-radius: 10px;
+        padding: 10px 14px;
+        min-width: 240px;
+        font-size: 11px;
+    }
+    .doc-meta-box div { margin-bottom: 3px; }
+    .kpi-grid {
+        display: flex;
+        gap: 10px;
+        margin-bottom: 20px;
+        flex-wrap: wrap;
+    }
+    .kpi {
+        flex: 1;
+        min-width: 130px;
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-top: 3px solid #4F46E5;
+        border-radius: 10px;
+        padding: 10px 12px;
+    }
+    .kpi.extra { border-top-color: #0F766E; }
+    .kpi.gas { border-top-color: #D97706; }
+    .kpi.total { border-top-color: #059669; background: #ECFDF5; }
+    .kpi-lbl { font-size: 10px; font-weight: 800; color: #64748B; text-transform: uppercase; }
+    .kpi-val { font-size: 15px; font-weight: 900; color: #0F172A; margin-top: 3px; }
+    .owner-section { margin-bottom: 26px; }
+    .owner-banner {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        background: #1E1B4B;
+        color: #FFFFFF;
+        padding: 12px 16px;
+        border-radius: 10px;
+        margin-bottom: 10px;
+        break-after: avoid;
+        page-break-after: avoid;
+    }
+    .owner-banner h2 { margin: 0; font-size: 15px; font-weight: 800; }
+    .owner-banner p { margin: 3px 0 0 0; font-size: 11px; color: #CBD5E1; }
+    .owner-total { font-size: 16px; font-weight: 900; color: #6EE7B7; white-space: nowrap; }
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-bottom: 14px;
+        font-size: 11px;
+    }
+    th {
+        background: #F1F5F9;
+        color: #334155;
+        text-align: left;
+        padding: 7px 8px;
+        font-weight: 800;
+        border-bottom: 2px solid #CBD5E1;
+    }
+    td {
+        padding: 7px 8px;
+        border-bottom: 1px solid #E2E8F0;
+        vertical-align: top;
+    }
+    td.num { text-align: right; font-weight: 800; white-space: nowrap; color: #065F46; }
+    .pill {
+        display: inline-block;
+        padding: 2px 7px;
+        border-radius: 6px;
+        font-size: 9.5px;
+        font-weight: 800;
+        text-transform: uppercase;
+    }
+    .pill-mant { background: #E0E7FF; color: #3730A3; }
+    .pill-extra { background: #CCFBF1; color: #115E59; }
+    .pill-gas { background: #FEF3C7; color: #92400E; }
+    .st { font-size: 9.5px; font-weight: 800; }
+    .st-ok { color: #059669; }
+    .st-warn { color: #D97706; }
+    .st-err { color: #DC2626; }
+    .muted-xs { font-size: 10px; color: #64748B; }
+    .vouchers-grid { display: block; }
+    .voucher-card {
+        border: 1px solid #CBD5E1;
+        border-radius: 12px;
+        padding: 12px 14px;
+        margin-bottom: 14px;
+        background: #FFFFFF;
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }
+    .voucher-card-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        border-bottom: 1px solid #E2E8F0;
+        padding-bottom: 8px;
+        margin-bottom: 8px;
+        gap: 10px;
+    }
+    .vc-title { font-size: 13px; font-weight: 800; color: #0F172A; }
+    .vc-meta { font-size: 10.5px; color: #64748B; margin-top: 2px; }
+    .vc-total { text-align: right; }
+    .vc-total-val { font-size: 14px; font-weight: 900; color: #059669; white-space: nowrap; }
+    .split-lines-wrap { margin-bottom: 8px; }
+    .split-line {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        padding: 5px 8px;
+        background: #F8FAFC;
+        border-radius: 6px;
+        margin-bottom: 4px;
+        font-size: 11px;
+    }
+    .split-amt { font-weight: 800; white-space: nowrap; color: #0F172A; }
+    .img-box {
+        text-align: center;
+        background: #F8FAFC;
+        border: 1px dashed #CBD5E1;
+        border-radius: 8px;
+        padding: 8px;
+    }
+    .img-box img {
+        max-width: 100%;
+        max-height: 360px;
+        object-fit: contain;
+        border-radius: 6px;
+    }
+    .no-img-box {
+        background: #F8FAFC;
+        border: 1px dashed #CBD5E1;
+        border-radius: 8px;
+        padding: 8px 10px;
+        color: #64748B;
+        font-style: italic;
+        font-size: 11px;
+    }
+    .footer-note {
+        margin-top: 24px;
+        padding-top: 10px;
+        border-top: 1px solid #E2E8F0;
+        text-align: center;
+        color: #64748B;
+        font-size: 10.5px;
+    }
+    @media print {
+        body { padding: 10px; }
+        @page { margin: 12mm; }
+    }
+</style>
+</head>
+<body>
+    <header class="doc-header">
+        <div>
+            <div class="doc-brand">ResiFlow • Auditoría y Respaldo Financiero</div>
+            <h1 class="doc-title">Relación Organizada de Pagos y Vouchers</h1>
+            <p class="doc-sub">${escapeHtml(nombreRes)} • Emitido el ${escapeHtml(fechaHoy)}</p>
+        </div>
+        <div class="doc-meta-box">
+            <div><strong>Propietario:</strong> ${escapeHtml(filtroPropTxt)}</div>
+            <div><strong>Cuenta:</strong> ${escapeHtml(filtroCuentaTxt)}</div>
+            <div><strong>Estado:</strong> ${escapeHtml(filtroEstadoTxt)}</div>
+            <div><strong>Período:</strong> ${escapeHtml(filtroRangoTxt)}</div>
+        </div>
+    </header>
+
+    <section class="kpi-grid">
+        <div class="kpi total">
+            <div class="kpi-lbl">Total Consolidado (${resumenPdf.cantidad} pagos)</div>
+            <div class="kpi-val">${escapeHtml(formatRD(resumenPdf.totalGeneral))}</div>
+        </div>
+        <div class="kpi">
+            <div class="kpi-lbl">Mantenimiento</div>
+            <div class="kpi-val">${escapeHtml(formatRD(resumenPdf.totalMant))}</div>
+        </div>
+        <div class="kpi extra">
+            <div class="kpi-lbl">Servicios / Reparaciones</div>
+            <div class="kpi-val">${escapeHtml(formatRD(resumenPdf.totalExtra))}</div>
+        </div>
+        <div class="kpi gas">
+            <div class="kpi-lbl">Gas GLP</div>
+            <div class="kpi-val">${escapeHtml(formatRD(resumenPdf.totalGas))}</div>
+        </div>
+    </section>
+
+    ${bloquesPorPropietarioHtml}
+
+    <footer class="footer-note">
+        Documento generado automáticamente por ResiFlow • ${resumenPdf.cantidad} registro(s) y ${resumenPdf.vouchersUnicos} comprobante(s) único(s) respaldado(s).
+    </footer>
+</body>
+</html>`;
+    };
+
+    const exportarPdfVouchers = async () => {
+        if (pdfAlcanceProp === 'UNO' && !pdfPropId) {
+            ResiAlert.warning('Selecciona Propietario', 'Elige un propietario específico o cambia el filtro a Todos.');
+            return;
+        }
+        if (pagosFiltradosParaPdf.length === 0) {
+            ResiAlert.warning('Sin Registros', 'No hay pagos ni vouchers que coincidan con los filtros seleccionados.');
+            return;
+        }
+
+        setGenerandoPdf(true);
+        try {
+            const html = construirHtmlPdfVouchers();
+
+            if (Platform.OS === 'web' && typeof window !== 'undefined') {
+                const ventana = window.open('', '_blank', 'width=1024,height=780');
+                if (!ventana) {
+                    ResiAlert.warning(
+                        'Ventana Bloqueada',
+                        'Tu navegador bloqueó la ventana emergente. Permite pop-ups para descargar el PDF.'
+                    );
+                    return;
+                }
+                ventana.document.open();
+                ventana.document.write(html);
+                ventana.document.close();
+
+                const esperarImagenesEImprimir = () => {
+                    const imgs = Array.from(ventana.document.images || []);
+                    if (imgs.length === 0) {
+                        ventana.focus();
+                        ventana.print();
+                        return;
+                    }
+                    let terminadas = 0;
+                    let yaImprimio = false;
+                    const disparar = () => {
+                        if (yaImprimio) return;
+                        yaImprimio = true;
+                        ventana.focus();
+                        ventana.print();
+                    };
+                    const check = () => {
+                        terminadas += 1;
+                        if (terminadas >= imgs.length) disparar();
+                    };
+                    imgs.forEach((img) => {
+                        if (img.complete) check();
+                        else {
+                            img.onload = check;
+                            img.onerror = check;
+                        }
+                    });
+                    setTimeout(disparar, 4500);
+                };
+
+                setTimeout(esperarImagenesEImprimir, 350);
+                setModalPdfVisible(false);
+                ResiAlert.toast('Vista de impresión / Guardar como PDF lista', 'SUCCESS');
+            } else {
+                const { uri } = await Print.printToFileAsync({ html });
+                const puedeCompartir = await Sharing.isAvailableAsync();
+                setModalPdfVisible(false);
+                if (puedeCompartir) {
+                    await Sharing.shareAsync(uri, {
+                        mimeType: 'application/pdf',
+                        dialogTitle: 'Exportar Vouchers ResiFlow (PDF)',
+                        UTI: 'com.adobe.pdf',
+                    });
+                } else {
+                    await Print.printAsync({ html });
+                }
+                ResiAlert.toast('PDF de vouchers generado correctamente', 'SUCCESS');
+            }
+        } catch (error) {
+            console.error('Error generando PDF de vouchers:', error);
+            ResiAlert.error('Error al Exportar PDF', 'No se pudo generar el archivo PDF. Intenta reducir el rango o verificar conexión.');
+        } finally {
+            setGenerandoPdf(false);
+        }
     };
 
     const abrirModalCobrarCargoUnidad = (cargo: CargoExtraordinarioItem, unidad: CargoUnidadItem) => {
@@ -740,12 +1613,14 @@ export default function FinanzasScreen() {
             const fecha = String(p.fechaPago || '').toLowerCase();
             const montoStr = String(p.monto || '');
             const tipoStr = String(p.tipoCuenta || '').toLowerCase();
+            const grupoStr = String(p.grupoPago || '').toLowerCase();
             return (
                 propInfo.includes(q) ||
                 concepto.includes(q) ||
                 fecha.includes(q) ||
                 montoStr.includes(q) ||
-                tipoStr.includes(q)
+                tipoStr.includes(q) ||
+                grupoStr.includes(q)
             );
         });
     }, [filtroEstado, pagosPendientes, historialPagos, busqueda, mapaPropietarios]);
@@ -778,16 +1653,30 @@ export default function FinanzasScreen() {
                 <View style={{ flex: 1, minWidth: 220 }}>
                     <Text style={[styles.pageTitle, { color: colors.text }]}>Validación Financiera & Servicios</Text>
                     <Text style={[styles.pageSub, { color: colors.subText }]}>
-                        Valida comprobantes, reclasifica pagos o cobra reparaciones y servicios externos
+                        Valida comprobantes, divide transferencias, exporta vouchers PDF o cobra servicios externos
                     </Text>
                 </View>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    <TouchableOpacity
+                        style={[styles.newBtn, { backgroundColor: '#1E293B' }]}
+                        onPress={abrirModalExportarPdf}
+                    >
+                        <Feather name="file-text" size={15} color="#FFFFFF" />
+                        <Text style={styles.newBtnText}>Vouchers PDF</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={[styles.newBtn, { backgroundColor: '#6D28D9' }]}
+                        onPress={abrirModalNuevoSplit}
+                    >
+                        <Feather name="git-branch" size={15} color="#FFFFFF" />
+                        <Text style={styles.newBtnText}>Pago Dividido</Text>
+                    </TouchableOpacity>
                     <TouchableOpacity
                         style={[styles.newBtn, { backgroundColor: '#0F766E' }]}
                         onPress={abrirModalNuevoCargo}
                     >
                         <Feather name="tool" size={15} color="#FFFFFF" />
-                        <Text style={styles.newBtnText}>Nuevo Cargo / Reparación</Text>
+                        <Text style={styles.newBtnText}>Nuevo Cargo</Text>
                     </TouchableOpacity>
                     <TouchableOpacity style={[styles.newBtn, { backgroundColor: colors.primary }]} onPress={abrirModalNuevoManual}>
                         <Feather name="plus-circle" size={15} color="#FFFFFF" />
@@ -863,7 +1752,7 @@ export default function FinanzasScreen() {
                     placeholder={
                         filtroEstado === 'CARGOS'
                             ? 'Buscar reparación o servicio por título o categoría...'
-                            : 'Filtrar pagos por apartamento, propietario, fecha o concepto...'
+                            : 'Filtrar pagos por apartamento, propietario, fecha, grupo o concepto...'
                     }
                     placeholderTextColor={colors.subText}
                     value={busqueda}
@@ -1137,6 +2026,7 @@ export default function FinanzasScreen() {
                                     const balanceInfo = getPropBalanceInfo(p.idPropietario);
                                     const esExtra = p.tipoCuenta === 'EXTRAORDINARIO';
                                     const esGas = p.tipoCuenta === 'GAS';
+                                    const cantGrupo = p.grupoPago ? conteoPorGrupoPago.get(p.grupoPago) || 1 : 0;
 
                                     return (
                                         <View key={p.id} style={[styles.pagoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -1166,6 +2056,16 @@ export default function FinanzasScreen() {
                                                                 {esExtra ? 'SERVICIO / REP.' : esGas ? 'GAS GLP' : 'MANTENIMIENTO'}
                                                             </Text>
                                                         </View>
+
+                                                        {p.grupoPago ? (
+                                                            <View style={[styles.typeBadge, { backgroundColor: '#6D28D920', flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
+                                                                <Feather name="git-branch" size={10} color="#7C3AED" />
+                                                                <Text style={[styles.typeBadgeTxt, { color: '#7C3AED' }]}>
+                                                                    DIVIDIDO ({cantGrupo})
+                                                                    {p.montoTransferencia ? ` • Total RD$ ${p.montoTransferencia.toLocaleString()}` : ''}
+                                                                </Text>
+                                                            </View>
+                                                        ) : null}
                                                     </View>
                                                     <Text style={[styles.pagoApto, { color: colors.text }]}>{getPropInfo(p.idPropietario)}</Text>
                                                     <Text style={[styles.pagoFecha, { color: colors.subText }]}>
@@ -1269,6 +2169,14 @@ export default function FinanzasScreen() {
                                                 )}
 
                                                 <TouchableOpacity
+                                                    style={[styles.editPagoBtn, { backgroundColor: '#6D28D918', borderColor: '#6D28D940' }]}
+                                                    onPress={() => abrirModalDividirExistente(p)}
+                                                >
+                                                    <Feather name="git-branch" size={15} color="#7C3AED" />
+                                                    <Text style={[styles.editPagoBtnText, { color: '#7C3AED' }]}>Dividir</Text>
+                                                </TouchableOpacity>
+
+                                                <TouchableOpacity
                                                     style={[styles.editPagoBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primarySoft, flex: p.estado === 'PENDIENTE_VALIDACION' ? 0 : 1 }]}
                                                     onPress={() => abrirModalEditarPago(p)}
                                                 >
@@ -1324,6 +2232,632 @@ export default function FinanzasScreen() {
                         </View>
                     )}
                 </>
+            )}
+
+            {/* ========================================================================
+                FASE 1: MODAL TRANSFERENCIA DIVIDIDA (1 VOUCHER -> N CONCEPTOS)
+               ======================================================================== */}
+            {modalSplitVisible && (
+                <Modal
+                    visible={true}
+                    transparent
+                    statusBarTranslucent
+                    animationType="fade"
+                    onRequestClose={() => setModalSplitVisible(false)}
+                >
+                    <View style={[styles.modalBackdrop, { paddingBottom: bottomSafeModal }]}>
+                        <View style={[styles.modalCard, { backgroundColor: colors.card, maxWidth: 560 }]}>
+                            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                                <View style={styles.modalHeaderRow}>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={[styles.modalTitle, { color: colors.text }]}>
+                                            {pagoADividir
+                                                ? `Dividir Transferencia #${pagoADividir.id}`
+                                                : 'Registrar Transferencia Dividida'}
+                                        </Text>
+                                        <Text style={[styles.modalSub, { color: colors.subText }]}>
+                                            Reparte 1 sola transferencia y 1 solo voucher entre Mantenimiento, Servicios Extraordinarios y Gas GLP.
+                                        </Text>
+                                    </View>
+                                    <TouchableOpacity onPress={() => setModalSplitVisible(false)}>
+                                        <Feather name="x" size={20} color={colors.subText} />
+                                    </TouchableOpacity>
+                                </View>
+
+                                {/* Propietario */}
+                                <Text style={[styles.label, { color: colors.text }]}>Propietario / Unidad *</Text>
+                                <View style={{ zIndex: 10, marginBottom: 14 }}>
+                                    <TouchableOpacity
+                                        style={[styles.dropdownBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}
+                                        onPress={() => setSplitDropdownAbierto(!splitDropdownAbierto)}
+                                    >
+                                        <Text style={{ color: splitPropId ? colors.text : colors.subText, fontWeight: '600' }}>
+                                            {splitPropId ? getPropInfo(splitPropId) : 'Seleccione una unidad...'}
+                                        </Text>
+                                        <Ionicons name="caret-down" size={16} color={colors.subText} />
+                                    </TouchableOpacity>
+                                    {splitDropdownAbierto && (
+                                        <View style={[styles.dropdownList, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                                            <ScrollView nestedScrollEnabled style={{ maxHeight: 160 }}>
+                                                {propietarios.map((prop) => (
+                                                    <TouchableOpacity
+                                                        key={prop.id}
+                                                        style={[styles.dropdownItem, { borderBottomColor: colors.inputBg }]}
+                                                        onPress={() => {
+                                                            setSplitPropId(prop.id);
+                                                            setSplitPartidas((prev) =>
+                                                                prev.map((it) => ({ ...it, idCargoUnidad: null }))
+                                                            );
+                                                            setSplitDropdownAbierto(false);
+                                                        }}
+                                                    >
+                                                        <Text style={[styles.dropdownItemText, { color: colors.text }]}>
+                                                            Apto {prop.apto} - {prop.nombre}
+                                                        </Text>
+                                                        <Text style={[styles.dropdownItemSub, { color: colors.subText }]}>
+                                                            Balance actual: RD$ {Number(prop.balance ?? 0).toLocaleString()}
+                                                        </Text>
+                                                    </TouchableOpacity>
+                                                ))}
+                                            </ScrollView>
+                                        </View>
+                                    )}
+                                </View>
+
+                                {/* Monto total del voucher + Método */}
+                                <View style={{ flexDirection: 'row', gap: 10 }}>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={[styles.label, { color: colors.text }]}>Total Transferencia (RD$)</Text>
+                                        <TextInput
+                                            style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                            keyboardType="numeric"
+                                            value={splitMontoTotal}
+                                            onChangeText={setSplitMontoTotal}
+                                            placeholder="Ej: 6075"
+                                            placeholderTextColor={colors.subText}
+                                        />
+                                    </View>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={[styles.label, { color: colors.text }]}>Método</Text>
+                                        <View style={{ flexDirection: 'row', gap: 4 }}>
+                                            <TouchableOpacity
+                                                style={[styles.metodoBtn, { backgroundColor: colors.inputBg }, splitMetodo === 'TRANSFERENCIA' && { backgroundColor: colors.text }]}
+                                                onPress={() => setSplitMetodo('TRANSFERENCIA')}
+                                            >
+                                                <Text style={[styles.metodoText, { color: colors.subText }, splitMetodo === 'TRANSFERENCIA' && { color: colors.bg }]}>
+                                                    Transf.
+                                                </Text>
+                                            </TouchableOpacity>
+                                            <TouchableOpacity
+                                                style={[styles.metodoBtn, { backgroundColor: colors.inputBg }, splitMetodo === 'EFECTIVO' && { backgroundColor: colors.text }]}
+                                                onPress={() => setSplitMetodo('EFECTIVO')}
+                                            >
+                                                <Text style={[styles.metodoText, { color: colors.subText }, splitMetodo === 'EFECTIVO' && { color: colors.bg }]}>
+                                                    Efectivo
+                                                </Text>
+                                            </TouchableOpacity>
+                                        </View>
+                                    </View>
+                                </View>
+
+                                {/* Estado */}
+                                <Text style={[styles.label, { color: colors.text }]}>Estado al guardar</Text>
+                                <View style={styles.estadoSelectorRow}>
+                                    {(
+                                        [
+                                            { id: 'APROBADO', label: '✓ Aprobado' },
+                                            { id: 'PENDIENTE_VALIDACION', label: '⏳ Pendiente' },
+                                            { id: 'RECHAZADO', label: '✕ Rechazado' },
+                                        ] as const
+                                    ).map((est) => (
+                                        <TouchableOpacity
+                                            key={est.id}
+                                            style={[
+                                                styles.estadoOptionBtn,
+                                                { backgroundColor: colors.inputBg, borderColor: colors.border },
+                                                splitEstado === est.id && { backgroundColor: colors.text, borderColor: colors.text },
+                                            ]}
+                                            onPress={() => setSplitEstado(est.id)}
+                                        >
+                                            <Text style={[styles.estadoOptionText, { color: colors.subText }, splitEstado === est.id && { color: colors.bg }]}>
+                                                {est.label}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    ))}
+                                </View>
+
+                                {/* Banner de Cuadre en Vivo */}
+                                <View
+                                    style={[
+                                        styles.calcPreviewBox,
+                                        {
+                                            backgroundColor: resumenSplit.cuadraExacto ? colors.successBg : colors.warningBg,
+                                            borderColor: resumenSplit.cuadraExacto ? colors.success : colors.warning,
+                                        },
+                                    ]}
+                                >
+                                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                                        <Text
+                                            style={{
+                                                fontSize: 11,
+                                                fontWeight: '900',
+                                                color: resumenSplit.cuadraExacto ? colors.success : colors.warning,
+                                            }}
+                                        >
+                                            {resumenSplit.cuadraExacto ? '✓ CUADRE EXACTO' : '⚠ FALTA CUADRAR EL TOTAL'}
+                                        </Text>
+                                        <Text style={{ fontSize: 13, fontWeight: '900', color: colors.text }}>
+                                            {formatRD(resumenSplit.sumaPartidas)}
+                                            {resumenSplit.tieneObjetivo ? ` / ${formatRD(resumenSplit.totalObjetivo)}` : ''}
+                                        </Text>
+                                    </View>
+                                    {resumenSplit.tieneObjetivo && !resumenSplit.cuadraExacto && (
+                                        <Text style={{ fontSize: 11, fontWeight: '700', color: colors.text, marginTop: 4 }}>
+                                            {resumenSplit.diferencia > 0
+                                                ? `Faltan ${formatRD(resumenSplit.diferencia)} por asignar a una partida.`
+                                                : `Te pasaste por ${formatRD(Math.abs(resumenSplit.diferencia))} respecto al total del voucher.`}
+                                        </Text>
+                                    )}
+                                </View>
+
+                                {/* Partidas Dinámicas */}
+                                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                                    <Text style={[styles.label, { color: colors.text, marginBottom: 0 }]}>
+                                        Partidas / Conceptos ({splitPartidas.length})
+                                    </Text>
+                                    <TouchableOpacity
+                                        style={[styles.addPartidaBtn, { backgroundColor: '#6D28D920', borderColor: '#7C3AED' }]}
+                                        onPress={agregarPartidaSplit}
+                                    >
+                                        <Feather name="plus" size={13} color="#7C3AED" />
+                                        <Text style={{ fontSize: 11, fontWeight: '800', color: '#7C3AED' }}>Agregar Partida</Text>
+                                    </TouchableOpacity>
+                                </View>
+
+                                <View style={{ gap: 10, marginBottom: 14 }}>
+                                    {splitPartidas.map((part, idx) => (
+                                        <View
+                                            key={part.uid}
+                                            style={[
+                                                styles.splitPartCard,
+                                                { backgroundColor: colors.inputBg, borderColor: colors.border },
+                                            ]}
+                                        >
+                                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                                                <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text }}>
+                                                    Partida #{idx + 1}
+                                                </Text>
+                                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                                    {resumenSplit.tieneObjetivo && resumenSplit.diferencia > 0.01 && (
+                                                        <TouchableOpacity
+                                                            style={[styles.miniFillBtn, { backgroundColor: colors.primarySoft }]}
+                                                            onPress={() => asignarRestanteAPartida(part.uid)}
+                                                        >
+                                                            <Text style={{ fontSize: 10, fontWeight: '800', color: colors.primary }}>
+                                                                + Restante
+                                                            </Text>
+                                                        </TouchableOpacity>
+                                                    )}
+                                                    <TouchableOpacity
+                                                        onPress={() => eliminarPartidaSplit(part.uid)}
+                                                        style={{ padding: 4 }}
+                                                    >
+                                                        <Feather name="trash-2" size={14} color={colors.danger} />
+                                                    </TouchableOpacity>
+                                                </View>
+                                            </View>
+
+                                            <View style={[styles.estadoSelectorRow, { marginBottom: 10 }]}>
+                                                {([
+                                                    { id: 'MANTENIMIENTO', label: 'Mantenimiento' },
+                                                    { id: 'EXTRAORDINARIO', label: 'Servicio / Rep.' },
+                                                    { id: 'GAS', label: 'Gas GLP' },
+                                                ] as const).map((tc) => (
+                                                    <TouchableOpacity
+                                                        key={tc.id}
+                                                        style={[
+                                                            styles.estadoOptionBtn,
+                                                            { backgroundColor: colors.card, borderColor: colors.border, paddingVertical: 8 },
+                                                            part.tipoCuenta === tc.id && {
+                                                                backgroundColor: tc.id === 'EXTRAORDINARIO' ? '#0F766E' : colors.primary,
+                                                                borderColor: tc.id === 'EXTRAORDINARIO' ? '#0F766E' : colors.primary,
+                                                            },
+                                                        ]}
+                                                        onPress={() =>
+                                                            actualizarPartidaSplit(part.uid, {
+                                                                tipoCuenta: tc.id,
+                                                                idCargoUnidad: tc.id === 'EXTRAORDINARIO' ? part.idCargoUnidad : null,
+                                                            })
+                                                        }
+                                                    >
+                                                        <Text
+                                                            numberOfLines={1}
+                                                            adjustsFontSizeToFit
+                                                            style={[
+                                                                styles.estadoOptionText,
+                                                                { color: colors.subText },
+                                                                part.tipoCuenta === tc.id && { color: '#FFFFFF' },
+                                                            ]}
+                                                        >
+                                                            {tc.label}
+                                                        </Text>
+                                                    </TouchableOpacity>
+                                                ))}
+                                            </View>
+
+                                            {part.tipoCuenta === 'EXTRAORDINARIO' && splitPropId && (
+                                                <View style={{ marginBottom: 10 }}>
+                                                    <Text style={{ fontSize: 11, fontWeight: '700', color: colors.subText, marginBottom: 5 }}>
+                                                        Vincular a servicio / reparación (opcional):
+                                                    </Text>
+                                                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                                                        <TouchableOpacity
+                                                            style={[
+                                                                styles.aptoSelectChip,
+                                                                { backgroundColor: colors.card, borderColor: colors.border, paddingVertical: 5 },
+                                                                part.idCargoUnidad === null && { backgroundColor: '#0F766E20', borderColor: '#0F766E' },
+                                                            ]}
+                                                            onPress={() => actualizarPartidaSplit(part.uid, { idCargoUnidad: null })}
+                                                        >
+                                                            <Text style={{ fontSize: 10.5, fontWeight: '700', color: part.idCargoUnidad === null ? '#0F766E' : colors.subText }}>
+                                                                Servicio general
+                                                            </Text>
+                                                        </TouchableOpacity>
+                                                        {cargosDisponiblesParaSplit.map((cg) => {
+                                                            const sel = part.idCargoUnidad === cg.idCargoUnidad;
+                                                            return (
+                                                                <TouchableOpacity
+                                                                    key={cg.idCargoUnidad}
+                                                                    style={[
+                                                                        styles.aptoSelectChip,
+                                                                        { backgroundColor: colors.card, borderColor: colors.border, paddingVertical: 5 },
+                                                                        sel && { backgroundColor: '#0F766E', borderColor: '#0F766E' },
+                                                                    ]}
+                                                                    onPress={() => {
+                                                                        const p = mapaPropietarios.get(splitPropId);
+                                                                        actualizarPartidaSplit(part.uid, {
+                                                                            idCargoUnidad: cg.idCargoUnidad,
+                                                                            monto: cg.pendiente > 0 ? cg.pendiente.toFixed(2) : part.monto,
+                                                                            concepto: `Pago ${cg.titulo}${p ? ` - Apto ${p.apto}` : ''}`,
+                                                                        });
+                                                                    }}
+                                                                >
+                                                                    <Text style={{ fontSize: 10.5, fontWeight: '800', color: sel ? '#FFFFFF' : colors.text }}>
+                                                                        {cg.titulo} {cg.pendiente > 0 ? `(RD$ ${cg.pendiente.toLocaleString()})` : '(Pagado)'}
+                                                                    </Text>
+                                                                </TouchableOpacity>
+                                                            );
+                                                        })}
+                                                    </View>
+                                                </View>
+                                            )}
+
+                                            <View style={{ flexDirection: 'row', gap: 8 }}>
+                                                <View style={{ flex: 0.9 }}>
+                                                    <TextInput
+                                                        style={[styles.input, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text, marginBottom: 0 }]}
+                                                        keyboardType="numeric"
+                                                        value={part.monto}
+                                                        onChangeText={(txt) => actualizarPartidaSplit(part.uid, { monto: txt })}
+                                                        placeholder="Monto RD$"
+                                                        placeholderTextColor={colors.subText}
+                                                    />
+                                                </View>
+                                                <View style={{ flex: 1.6 }}>
+                                                    <TextInput
+                                                        style={[styles.input, { backgroundColor: colors.card, borderColor: colors.border, color: colors.text, marginBottom: 0 }]}
+                                                        value={part.concepto}
+                                                        onChangeText={(txt) => actualizarPartidaSplit(part.uid, { concepto: txt })}
+                                                        placeholder="Concepto (ej: Regalo muchacho)"
+                                                        placeholderTextColor={colors.subText}
+                                                    />
+                                                </View>
+                                            </View>
+                                        </View>
+                                    ))}
+                                </View>
+
+                                {/* Comprobante único compartido */}
+                                <TouchableOpacity
+                                    style={[styles.uploadBtn, { backgroundColor: '#6D28D915', borderColor: '#7C3AED' }]}
+                                    onPress={() => void seleccionarImagenGenerica(setSplitVoucher)}
+                                >
+                                    <Feather name="image" size={18} color="#7C3AED" />
+                                    <Text style={[styles.uploadBtnText, { color: '#7C3AED' }]}>
+                                        {splitVoucher
+                                            ? 'Comprobante único listo (Cambiar imagen) ✓'
+                                            : 'Adjuntar Comprobante / Voucher Único (Opcional)'}
+                                    </Text>
+                                </TouchableOpacity>
+
+                                {splitVoucher && (
+                                    <View style={[styles.previewBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                                        <Image source={{ uri: splitVoucher }} style={{ width: '100%', height: '100%' }} resizeMode="contain" />
+                                        <TouchableOpacity
+                                            style={[styles.removeVoucherX, { backgroundColor: colors.danger }]}
+                                            onPress={() => setSplitVoucher(null)}
+                                        >
+                                            <Feather name="x" size={14} color="#FFFFFF" />
+                                        </TouchableOpacity>
+                                    </View>
+                                )}
+
+                                <View style={{ flexDirection: 'row', gap: 10, marginTop: 18 }}>
+                                    <TouchableOpacity style={[styles.cancelBtn, { backgroundColor: colors.inputBg }]} onPress={() => setModalSplitVisible(false)}>
+                                        <Text style={[styles.cancelBtnText, { color: colors.text }]}>Cancelar</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        style={[styles.saveBtn, { backgroundColor: '#6D28D9' }, guardandoSplit && { opacity: 0.7 }]}
+                                        disabled={guardandoSplit}
+                                        onPress={() => void guardarPagoDividido()}
+                                    >
+                                        <Text style={styles.saveBtnText}>
+                                            {guardandoSplit
+                                                ? 'Aplicando...'
+                                                : pagoADividir
+                                                    ? `Dividir en ${splitPartidas.length} Partidas`
+                                                    : `Registrar ${splitPartidas.length} Partidas`}
+                                        </Text>
+                                    </TouchableOpacity>
+                                </View>
+                            </ScrollView>
+                        </View>
+                    </View>
+                </Modal>
+            )}
+
+            {/* ========================================================================
+                FASE 2: MODAL EXPORTADOR PDF DE VOUCHERS ORGANIZADOS
+               ======================================================================== */}
+            {modalPdfVisible && (
+                <Modal
+                    visible={true}
+                    transparent
+                    statusBarTranslucent
+                    animationType="fade"
+                    onRequestClose={() => setModalPdfVisible(false)}
+                >
+                    <View style={[styles.modalBackdrop, { paddingBottom: bottomSafeModal }]}>
+                        <View style={[styles.modalCard, { backgroundColor: colors.card, maxWidth: 520 }]}>
+                            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                                <View style={styles.modalHeaderRow}>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={[styles.modalTitle, { color: colors.text }]}>
+                                            Exportar Vouchers Organizados (PDF)
+                                        </Text>
+                                        <Text style={[styles.modalSub, { color: colors.subText }]}>
+                                            Filtra por propietario, tipo de cuenta y fechas para generar un dossier profesional.
+                                        </Text>
+                                    </View>
+                                    <TouchableOpacity onPress={() => setModalPdfVisible(false)}>
+                                        <Feather name="x" size={20} color={colors.subText} />
+                                    </TouchableOpacity>
+                                </View>
+
+                                {/* Alcance Propietario */}
+                                <Text style={[styles.label, { color: colors.text }]}>1. ¿De quién deseas los vouchers?</Text>
+                                <View style={styles.estadoSelectorRow}>
+                                    <TouchableOpacity
+                                        style={[
+                                            styles.estadoOptionBtn,
+                                            { backgroundColor: colors.inputBg, borderColor: colors.border },
+                                            pdfAlcanceProp === 'TODOS' && { backgroundColor: colors.primary, borderColor: colors.primary },
+                                        ]}
+                                        onPress={() => {
+                                            setPdfAlcanceProp('TODOS');
+                                            setPdfPropDropdown(false);
+                                        }}
+                                    >
+                                        <Text style={[styles.estadoOptionText, { color: colors.subText }, pdfAlcanceProp === 'TODOS' && { color: '#FFFFFF' }]}>
+                                            Todos los Propietarios
+                                        </Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        style={[
+                                            styles.estadoOptionBtn,
+                                            { backgroundColor: colors.inputBg, borderColor: colors.border },
+                                            pdfAlcanceProp === 'UNO' && { backgroundColor: colors.primary, borderColor: colors.primary },
+                                        ]}
+                                        onPress={() => setPdfAlcanceProp('UNO')}
+                                    >
+                                        <Text style={[styles.estadoOptionText, { color: colors.subText }, pdfAlcanceProp === 'UNO' && { color: '#FFFFFF' }]}>
+                                            Un Propietario Específico
+                                        </Text>
+                                    </TouchableOpacity>
+                                </View>
+
+                                {pdfAlcanceProp === 'UNO' && (
+                                    <View style={{ zIndex: 10, marginBottom: 14 }}>
+                                        <TouchableOpacity
+                                            style={[styles.dropdownBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}
+                                            onPress={() => setPdfPropDropdown(!pdfPropDropdown)}
+                                        >
+                                            <Text style={{ color: pdfPropId ? colors.text : colors.subText, fontWeight: '600' }}>
+                                                {pdfPropId ? getPropInfo(pdfPropId) : 'Seleccionar propietario...'}
+                                            </Text>
+                                            <Ionicons name="caret-down" size={16} color={colors.subText} />
+                                        </TouchableOpacity>
+                                        {pdfPropDropdown && (
+                                            <View style={[styles.dropdownList, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                                                <ScrollView nestedScrollEnabled style={{ maxHeight: 170 }}>
+                                                    {propietarios.map((prop) => (
+                                                        <TouchableOpacity
+                                                            key={prop.id}
+                                                            style={[styles.dropdownItem, { borderBottomColor: colors.inputBg }]}
+                                                            onPress={() => {
+                                                                setPdfPropId(prop.id);
+                                                                setPdfPropDropdown(false);
+                                                            }}
+                                                        >
+                                                            <Text style={[styles.dropdownItemText, { color: colors.text }]}>
+                                                                Apto {prop.apto} • {prop.nombre}
+                                                            </Text>
+                                                        </TouchableOpacity>
+                                                    ))}
+                                                </ScrollView>
+                                            </View>
+                                        )}
+                                    </View>
+                                )}
+
+                                {/* Tipo de Cuenta */}
+                                <Text style={[styles.label, { color: colors.text }]}>2. ¿Qué tipo de pagos incluir?</Text>
+                                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+                                    {([
+                                        { id: 'TODOS', label: 'Todos (Mant. + Serv. + Gas)' },
+                                        { id: 'MANTENIMIENTO', label: 'Solo Mantenimiento' },
+                                        { id: 'EXTRAORDINARIO', label: 'Solo Servicios / Rep.' },
+                                        { id: 'GAS', label: 'Solo Gas GLP' },
+                                    ] as const).map((op) => {
+                                        const activo = pdfTipoCuenta === op.id;
+                                        return (
+                                            <TouchableOpacity
+                                                key={op.id}
+                                                style={[
+                                                    styles.aptoSelectChip,
+                                                    { backgroundColor: colors.inputBg, borderColor: colors.border },
+                                                    activo && {
+                                                        backgroundColor: op.id === 'EXTRAORDINARIO' ? '#0F766E' : colors.primary,
+                                                        borderColor: op.id === 'EXTRAORDINARIO' ? '#0F766E' : colors.primary,
+                                                    },
+                                                ]}
+                                                onPress={() => setPdfTipoCuenta(op.id)}
+                                            >
+                                                <Text style={{ fontSize: 11.5, fontWeight: '800', color: activo ? '#FFFFFF' : colors.text }}>
+                                                    {op.label}
+                                                </Text>
+                                            </TouchableOpacity>
+                                        );
+                                    })}
+                                </View>
+
+                                {/* Estado */}
+                                <Text style={[styles.label, { color: colors.text }]}>3. Estado de los pagos</Text>
+                                <View style={styles.estadoSelectorRow}>
+                                    {([
+                                        { id: 'APROBADO', label: 'Solo Aprobados' },
+                                        { id: 'TODOS', label: 'Todos' },
+                                        { id: 'PENDIENTE_VALIDACION', label: 'Por Validar' },
+                                    ] as const).map((e) => (
+                                        <TouchableOpacity
+                                            key={e.id}
+                                            style={[
+                                                styles.estadoOptionBtn,
+                                                { backgroundColor: colors.inputBg, borderColor: colors.border },
+                                                pdfEstado === e.id && { backgroundColor: colors.text, borderColor: colors.text },
+                                            ]}
+                                            onPress={() => setPdfEstado(e.id)}
+                                        >
+                                            <Text style={[styles.estadoOptionText, { color: colors.subText }, pdfEstado === e.id && { color: colors.bg }]}>
+                                                {e.label}
+                                            </Text>
+                                        </TouchableOpacity>
+                                    ))}
+                                </View>
+
+                                {/* Fechas opcionales */}
+                                <Text style={[styles.label, { color: colors.text }]}>
+                                    4. Rango de fechas (déjalo vacío para todos los tiempos)
+                                </Text>
+                                <View style={{ flexDirection: 'row', gap: 10 }}>
+                                    <View style={{ flex: 1 }}>
+                                        <TextInput
+                                            style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                            value={pdfFechaDesde}
+                                            onChangeText={setPdfFechaDesde}
+                                            placeholder="Desde YYYY-MM-DD"
+                                            placeholderTextColor={colors.subText}
+                                        />
+                                    </View>
+                                    <View style={{ flex: 1 }}>
+                                        <TextInput
+                                            style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                            value={pdfFechaHasta}
+                                            onChangeText={setPdfFechaHasta}
+                                            placeholder="Hasta YYYY-MM-DD"
+                                            placeholderTextColor={colors.subText}
+                                        />
+                                    </View>
+                                </View>
+
+                                {/* Switches de imágenes */}
+                                <View style={[styles.reclassBox, { backgroundColor: colors.inputBg, borderColor: colors.border, marginBottom: 10 }]}>
+                                    <View style={{ flex: 1, paddingRight: 10 }}>
+                                        <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text }}>
+                                            Incluir fotos de vouchers en el PDF
+                                        </Text>
+                                        <Text style={{ fontSize: 11, color: colors.subText, marginTop: 2 }}>
+                                            Agrupa transferencias divididas con 1 sola foto para ahorrar hojas.
+                                        </Text>
+                                    </View>
+                                    <Switch
+                                        value={pdfIncluirFotos}
+                                        onValueChange={setPdfIncluirFotos}
+                                        trackColor={{ false: '#CBD5E1', true: colors.primary }}
+                                        thumbColor="#FFFFFF"
+                                    />
+                                </View>
+
+                                <View style={[styles.reclassBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                                    <View style={{ flex: 1, paddingRight: 10 }}>
+                                        <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text }}>
+                                            Solo pagos que tengan imagen adjunta
+                                        </Text>
+                                        <Text style={{ fontSize: 11, color: colors.subText, marginTop: 2 }}>
+                                            Omite pagos manuales en efectivo sin foto de comprobante.
+                                        </Text>
+                                    </View>
+                                    <Switch
+                                        value={pdfSoloConImagen}
+                                        onValueChange={setPdfSoloConImagen}
+                                        trackColor={{ false: '#CBD5E1', true: colors.primary }}
+                                        thumbColor="#FFFFFF"
+                                    />
+                                </View>
+
+                                {/* Preview resumen en vivo */}
+                                <View style={[styles.calcPreviewBox, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}>
+                                    <Text style={{ fontSize: 11, fontWeight: '900', color: colors.primary }}>
+                                        VISTA PREVIA DEL REPORTE PDF
+                                    </Text>
+                                    <Text style={{ fontSize: 14, fontWeight: '900', color: colors.text, marginTop: 4 }}>
+                                        {resumenPdf.cantidad} pago(s) • {resumenPdf.vouchersUnicos} voucher(es) con foto
+                                    </Text>
+                                    <Text style={{ fontSize: 12, fontWeight: '800', color: colors.success, marginTop: 2 }}>
+                                        Total a reportar: {formatRD(resumenPdf.totalGeneral)}
+                                    </Text>
+                                    <Text style={{ fontSize: 11, color: colors.subText, marginTop: 3 }}>
+                                        Mant.: {formatRD(resumenPdf.totalMant)}  •  Servicios: {formatRD(resumenPdf.totalExtra)}  •  Gas: {formatRD(resumenPdf.totalGas)}
+                                    </Text>
+                                </View>
+
+                                <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+                                    <TouchableOpacity style={[styles.cancelBtn, { backgroundColor: colors.inputBg }]} onPress={() => setModalPdfVisible(false)}>
+                                        <Text style={[styles.cancelBtnText, { color: colors.text }]}>Cancelar</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        style={[
+                                            styles.saveBtn,
+                                            { backgroundColor: '#1E293B', flexDirection: 'row', justifyContent: 'center', gap: 8 },
+                                            (generandoPdf || resumenPdf.cantidad === 0) && { opacity: 0.55 },
+                                        ]}
+                                        disabled={generandoPdf || resumenPdf.cantidad === 0}
+                                        onPress={() => void exportarPdfVouchers()}
+                                    >
+                                        {generandoPdf ? (
+                                            <ActivityIndicator size="small" color="#FFFFFF" />
+                                        ) : (
+                                            <Feather name="download" size={15} color="#FFFFFF" />
+                                        )}
+                                        <Text style={styles.saveBtnText}>
+                                            {generandoPdf ? 'Generando PDF...' : 'Descargar PDF'}
+                                        </Text>
+                                    </TouchableOpacity>
+                                </View>
+                            </ScrollView>
+                        </View>
+                    </View>
+                </Modal>
             )}
 
             {/* MODAL NUEVO CARGO EXTRAORDINARIO */}
@@ -1946,7 +3480,19 @@ export default function FinanzasScreen() {
                         </View>
 
                         {pagoEnVisor && (
-                            <View style={styles.lightboxBottomBar}>
+                            <View style={[styles.lightboxBottomBar, { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10 }]}>
+                                <TouchableOpacity
+                                    style={[styles.lightboxEditBtn, { backgroundColor: '#6D28D9' }]}
+                                    onPress={() => {
+                                        const target = pagoEnVisor;
+                                        setVisorAbierto(false);
+                                        abrirModalDividirExistente(target);
+                                    }}
+                                >
+                                    <Feather name="git-branch" size={16} color="#FFFFFF" />
+                                    <Text style={styles.lightboxEditBtnText}>Dividir Transferencia</Text>
+                                </TouchableOpacity>
+
                                 <TouchableOpacity
                                     style={[styles.lightboxEditBtn, { backgroundColor: colors.primary }]}
                                     onPress={() => {
@@ -1956,7 +3502,7 @@ export default function FinanzasScreen() {
                                     }}
                                 >
                                     <Feather name="edit-3" size={16} color="#FFFFFF" />
-                                    <Text style={styles.lightboxEditBtnText}>Modificar / Clasificar este Pago</Text>
+                                    <Text style={styles.lightboxEditBtnText}>Modificar / Clasificar</Text>
                                 </TouchableOpacity>
                             </View>
                         )}
@@ -2011,6 +3557,9 @@ const styles = StyleSheet.create({
     calcPreviewBox: { borderRadius: 12, borderWidth: 1, padding: 14, marginBottom: 14 },
     safeHintPill: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1, marginBottom: 12 },
     reclassBox: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, borderWidth: 1, padding: 12, marginBottom: 14 },
+    addPartidaBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, borderWidth: 1 },
+    splitPartCard: { borderRadius: 12, borderWidth: 1, padding: 12 },
+    miniFillBtn: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
     pagoDetalles: { flexDirection: 'row', gap: 12 },
     lbl: { fontSize: 11, fontWeight: '700', marginBottom: 2 },
     valAmount: { fontSize: 16, fontWeight: '800' },
