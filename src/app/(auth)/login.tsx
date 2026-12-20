@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
     View,
     Text,
@@ -17,6 +17,7 @@ import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../../hooks/useAppTheme';
 
 const API_BASE = 'https://www.jrtechnology.duckdns.org/systemmanager/api';
@@ -248,6 +249,12 @@ interface ToastState {
     texto: string;
 }
 
+let currentToast: ToastState = {
+    visible: false,
+    tipo: 'SUCCESS',
+    texto: '',
+};
+
 let alertListeners: Array<(state: AlertState) => void> = [];
 let toastListeners: Array<(state: ToastState) => void> = [];
 let toastTimer: any = null;
@@ -257,6 +264,7 @@ const emitAlert = (state: AlertState) => {
 };
 
 const emitToast = (state: ToastState) => {
+    currentToast = state;
     toastListeners.forEach((l) => l(state));
 };
 
@@ -366,12 +374,15 @@ export const ResiAlert = {
         emitToast({ visible: true, tipo, texto });
         toastTimer = setTimeout(() => {
             emitToast({ visible: false, tipo, texto: '' });
-        }, 3200);
+        }, 3000);
     },
 };
 
 export function ResiAlertOverlay() {
     const { colors, darkMode } = useAppTheme();
+    const insets = useSafeAreaInsets();
+    const { width } = useWindowDimensions();
+    const isDesktop = width >= 900;
 
     const [state, setState] = useState<AlertState>({
         visible: false,
@@ -380,11 +391,7 @@ export function ResiAlertOverlay() {
         mensaje: '',
     });
 
-    const [toast, setToast] = useState<ToastState>({
-        visible: false,
-        tipo: 'SUCCESS',
-        texto: '',
-    });
+    const [toast, setToast] = useState<ToastState>(() => currentToast);
 
     useEffect(() => {
         const subAlert = (newState: AlertState) => setState(newState);
@@ -453,33 +460,50 @@ export function ResiAlertOverlay() {
     return (
         <>
             {toast.visible ? (
-                <Modal visible={true} transparent animationType="fade">
-                    <View pointerEvents="box-none" style={alertStyles.toastPortalContainer}>
-                        <View
-                            style={[
-                                alertStyles.toastBox,
+                <View
+                    pointerEvents="box-none"
+                    style={[
+                        alertStyles.toastPortalContainer,
+                        isDesktop
+                            ? {
+                                top: 22,
+                                right: 24,
+                                alignItems: 'flex-end',
+                            }
+                            : {
+                                top: insets.top,
+                                left: 16,
+                                right: 16,
+                                alignItems: 'flex-end',
+                            },
+                    ]}
+                >
+                    <View
+                        pointerEvents="none"
+                        style={[
+                            alertStyles.toastBox,
+                            { maxWidth: isDesktop ? 420 : '100%' },
+                            toast.tipo === 'ERROR'
+                                ? { backgroundColor: '#991B1B', borderColor: '#FCA5A5' }
+                                : toast.tipo === 'INFO'
+                                    ? { backgroundColor: '#1E1B4B', borderColor: '#6366F1' }
+                                    : { backgroundColor: '#065F46', borderColor: '#6EE7B7' },
+                        ]}
+                    >
+                        <Feather
+                            name={
                                 toast.tipo === 'ERROR'
-                                    ? { backgroundColor: '#991B1B', borderColor: '#FCA5A5' }
+                                    ? 'alert-circle'
                                     : toast.tipo === 'INFO'
-                                        ? { backgroundColor: '#1E1B4B', borderColor: '#6366F1' }
-                                        : { backgroundColor: '#065F46', borderColor: '#6EE7B7' },
-                            ]}
-                        >
-                            <Feather
-                                name={
-                                    toast.tipo === 'ERROR'
-                                        ? 'alert-circle'
-                                        : toast.tipo === 'INFO'
-                                            ? 'info'
-                                            : 'check-circle'
-                                }
-                                size={18}
-                                color="#FFFFFF"
-                            />
-                            <Text style={alertStyles.toastText}>{toast.texto}</Text>
-                        </View>
+                                        ? 'info'
+                                        : 'check-circle'
+                            }
+                            size={18}
+                            color="#FFFFFF"
+                        />
+                        <Text style={alertStyles.toastText}>{toast.texto}</Text>
                     </View>
-                </Modal>
+                </View>
             ) : null}
 
             {state.visible ? (
@@ -661,7 +685,15 @@ export default function LoginScreen() {
             const { status } = await Notifications.requestPermissionsAsync();
             if (status !== 'granted') return;
 
-            const { data: deviceToken } = await Notifications.getDevicePushTokenAsync();
+            // Timeout de 5s: en iOS Simulator getDevicePushTokenAsync() nunca responde
+            const tokenResult = await Promise.race([
+                Notifications.getDevicePushTokenAsync(),
+                new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
+            ]);
+
+            const deviceToken = tokenResult?.data;
+            if (!deviceToken) return;
+
             const topicAsignado = esAdmin ? `admin_residencial_${idResidencial}` : `usuario_${idUsuario}`;
 
             await fetch(`${API_BASE}/notificaciones/suscribir`, {
@@ -676,7 +708,7 @@ export default function LoginScreen() {
                 }),
             });
         } catch (error) {
-            console.log('Error suscribiendo al topic de notificaciones:', error);
+            console.log('Suscripción push omitida (normal en simulador):', error);
         }
     };
 
@@ -740,13 +772,16 @@ export default function LoginScreen() {
                                 : 'PROPIETARIO';
                 const idResidencialActual = Number(userDB.idResidencial ?? userDB.id_residencial) || 1;
 
-                // Consultamos el nombre real del residencial usando el nuevo token JWT
+                // Consultamos el nombre real del residencial con timeout de seguridad
                 let nombreResidencialBD = 'Residencial';
+                const condoController = new AbortController();
+                const condoTimer = setTimeout(() => condoController.abort(), 5000);
                 try {
                     const resCondo = await fetch(
                         `${API_BASE}/residencial?idResidencial=${idResidencialActual}`,
                         {
                             headers: { Authorization: `Bearer ${jwtToken}` },
+                            signal: condoController.signal,
                         }
                     );
                     if (resCondo.ok) {
@@ -757,6 +792,8 @@ export default function LoginScreen() {
                     }
                 } catch (e) {
                     console.log('Error obteniendo info del residencial:', e);
+                } finally {
+                    clearTimeout(condoTimer);
                 }
 
                 await SessionStore.setSession(
@@ -773,9 +810,10 @@ export default function LoginScreen() {
                     recordarSesion
                 );
 
-                ResiAlert.toast(`¡Bienvenido, ${userDB.nombre}! (${nombreResidencialBD})`, 'SUCCESS');
+                // Se ejecuta en segundo plano SIN await para nunca congelar el inicio de sesión
+                void alIniciarSesion(userDB.id, esAdmin, idResidencialActual, jwtToken);
 
-                await alIniciarSesion(userDB.id, esAdmin, idResidencialActual, jwtToken);
+                ResiAlert.toast(`¡Bienvenido, ${userDB.nombre}! (${nombreResidencialBD})`, 'SUCCESS');
 
                 if (esAdmin) {
                     router.replace('/(admin)/dashboard');
@@ -1070,29 +1108,29 @@ export default function LoginScreen() {
 
 const alertStyles = StyleSheet.create({
     toastPortalContainer: {
-        flex: 1,
-        alignItems: 'flex-end',
-        justifyContent: 'flex-start',
-        paddingTop: 22,
-        paddingRight: 24,
+        position: 'absolute',
+        zIndex: 99999,
+        elevation: 99999,
     },
     toastBox: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 10,
-        paddingHorizontal: 18,
-        paddingVertical: 13,
+        paddingHorizontal: 16,
+        paddingVertical: 12,
         borderRadius: 14,
         borderWidth: 1,
         shadowColor: '#000',
+        shadowOffset: { width: 0, height: 6 },
         shadowOpacity: 0.25,
-        shadowRadius: 14,
+        shadowRadius: 12,
         elevation: 15,
     },
     toastText: {
         color: '#FFFFFF',
         fontSize: 13,
         fontWeight: '800',
+        flexShrink: 1,
     },
     backdrop: {
         flex: 1,
