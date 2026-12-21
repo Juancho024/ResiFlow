@@ -10,6 +10,9 @@ import {
     Platform,
     Image,
     ActivityIndicator,
+    Switch,
+    Linking,
+    KeyboardAvoidingView,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -78,6 +81,73 @@ interface MiCargoItem {
     estado: 'PENDIENTE' | 'EN_REVISION' | 'PAGADO' | 'EXONERADO';
 }
 
+interface InquilinoResumen {
+    id: number;
+    nombre: string;
+    username: string;
+    telefono?: string;
+    estado?: string;
+}
+
+interface ContratoAlquiler {
+    id: number;
+    idResidencial: number;
+    idPropietario: number;
+    idUsuarioInquilino?: number | null;
+    apto: string;
+    montoAlquiler: number;
+    moneda: string;
+    diaCorte: number;
+    puedePagarMantenimiento: boolean;
+    notas?: string;
+    estado: string;
+}
+
+interface PagoAlquilerItem {
+    id: number;
+    idResidencial: number;
+    idContrato: number;
+    idPropietario: number;
+    idUsuarioInquilino?: number | null;
+    nombreInquilino?: string;
+    apto: string;
+    periodo: string;
+    monto: number;
+    moneda: string;
+    metodoPago: string;
+    concepto: string;
+    comprobanteUrl?: string | null;
+    estado: 'PENDIENTE_VALIDACION' | 'APROBADO' | 'RECHAZADO';
+    notaPropietario?: string | null;
+    fechaPago?: string;
+}
+
+interface PanelAlquilerResponse {
+    rol: string;
+    idPropietario: number;
+    apto: string;
+    nombrePropietario: string;
+    telefonoPropietario?: string | null;
+    inquilino: InquilinoResumen | null;
+    contrato: ContratoAlquiler | null;
+    mantenimiento: {
+        autorizado: boolean;
+        idPropietario: number;
+        balance?: number | null;
+        totalAbonado?: number | null;
+        cuotaReferencia?: number | null;
+        ultimoMesRegistrado?: string | null;
+        mesesAdeudados: MesAdeudadoItem[];
+    } | null;
+    resumenAlquiler: {
+        totalAprobado: number;
+        cantidadPendientes: number;
+        pagadoMesActual: boolean;
+        periodoActual: string;
+    };
+    pagosAlquiler: PagoAlquilerItem[];
+}
+
 export default function PropietarioDashboard() {
     const router = useRouter();
     const [session, setSession] = useState<UserSession | null>(() => SessionStore.getSession());
@@ -88,6 +158,7 @@ export default function PropietarioDashboard() {
     const { colors, darkMode } = useAppTheme();
     const tealAccent = darkMode ? '#2DD4BF' : '#0F766E';
     const purpleAccent = darkMode ? '#A78BFA' : '#7C3AED';
+    const amberAccent = darkMode ? '#FBBF24' : '#B45309';
 
     const [cargando, setCargando] = useState(true);
     const [enviandoPago, setEnviandoPago] = useState(false);
@@ -110,7 +181,32 @@ export default function PropietarioDashboard() {
     const [misCargos, setMisCargos] = useState<MiCargoItem[]>([]);
     const [soporteVisor, setSoporteVisor] = useState<{ titulo: string; url: string } | null>(null);
 
-    // Modal de Pago
+    // FASE 4: Panel Privado de Inquilino & Alquiler
+    const [panelAlquiler, setPanelAlquiler] = useState<PanelAlquilerResponse | null>(null);
+    const [modalInquilinoVisible, setModalInquilinoVisible] = useState(false);
+    const [guardandoInquilino, setGuardandoInquilino] = useState(false);
+    const [inqNombre, setInqNombre] = useState('');
+    const [inqUsername, setInqUsername] = useState('');
+    const [inqTelefono, setInqTelefono] = useState('');
+    const [inqPassword, setInqPassword] = useState('');
+    const [verInqPass, setVerInqPass] = useState(false);
+    const [alqMonto, setAlqMonto] = useState('');
+    const [alqMoneda, setAlqMoneda] = useState<'RD$' | 'US$'>('RD$');
+    const [alqDiaCorte, setAlqDiaCorte] = useState('1');
+    const [alqPuedeMant, setAlqPuedeMant] = useState(false);
+    const [alqNotas, setAlqNotas] = useState('');
+
+    // FASE 4: Modal Pago de Alquiler (Inquilino reporta o Propietario registra cobro manual)
+    const [modalPagoAlqVisible, setModalPagoAlqVisible] = useState(false);
+    const [enviandoPagoAlq, setEnviandoPagoAlq] = useState(false);
+    const [pagoAlqPeriodo, setPagoAlqPeriodo] = useState('');
+    const [pagoAlqMonto, setPagoAlqMonto] = useState('');
+    const [pagoAlqMetodo, setPagoAlqMetodo] = useState<'TRANSFERENCIA' | 'EFECTIVO'>('TRANSFERENCIA');
+    const [pagoAlqConcepto, setPagoAlqConcepto] = useState('');
+    const [pagoAlqNotaProp, setPagoAlqNotaProp] = useState('');
+    const [pagoAlqVoucherUri, setPagoAlqVoucherUri] = useState<string | null>(null);
+
+    // Modal de Pago del Residencial (Mantenimiento / Servicios / Gas)
     const [modalVisible, setModalVisible] = useState(false);
     const [cuentaSeleccionada, setCuentaSeleccionada] = useState<'MANTENIMIENTO' | 'GAS' | 'EXTRA'>(
         esInquilino ? 'EXTRA' : 'MANTENIMIENTO'
@@ -137,7 +233,7 @@ export default function PropietarioDashboard() {
         const soyInquilino = current?.rol === 'INQUILINO';
 
         try {
-            const [resProps, resFin, resGas, resPagos, resCargos] = await Promise.all([
+            const [resProps, resFin, resGas, resPagos, resCargos, resAlquiler] = await Promise.all([
                 soyInquilino
                     ? Promise.resolve(null)
                     : fetch(`${API_BASE}/propietarios?idResidencial=${idResidencial}`, { headers }).catch(() => null),
@@ -147,6 +243,7 @@ export default function PropietarioDashboard() {
                 fetch(`${API_BASE}/registro-gas?idResidencial=${idResidencial}`, { headers }).catch(() => null),
                 fetch(`${API_BASE}/pagos?idResidencial=${idResidencial}`, { headers }).catch(() => null),
                 fetch(`${API_BASE}/cargos-extraordinarios/mis-cargos`, { headers }).catch(() => null),
+                fetch(`${API_BASE}/alquiler/panel`, { headers }).catch(() => null),
             ]);
 
             if (
@@ -154,7 +251,8 @@ export default function PropietarioDashboard() {
                 (resFin && SessionStore.handleUnauthorized(resFin.status, router)) ||
                 (resGas && SessionStore.handleUnauthorized(resGas.status, router)) ||
                 (resPagos && SessionStore.handleUnauthorized(resPagos.status, router)) ||
-                (resCargos && SessionStore.handleUnauthorized(resCargos.status, router))
+                (resCargos && SessionStore.handleUnauthorized(resCargos.status, router)) ||
+                (resAlquiler && SessionStore.handleUnauthorized(resAlquiler.status, router))
             ) {
                 return;
             }
@@ -162,6 +260,39 @@ export default function PropietarioDashboard() {
             let aptoBusqueda = miAptoSesion;
             let propIdEncontrado: number | null = null;
             let balanceActualNum = 0;
+
+            // Panel privado de Inquilino & Alquiler
+            let datosAlq: PanelAlquilerResponse | null = null;
+            if (resAlquiler?.ok) {
+                datosAlq = await resAlquiler.json();
+                setPanelAlquiler(datosAlq);
+                if (datosAlq) {
+                    if (datosAlq.apto) {
+                        aptoBusqueda = datosAlq.apto;
+                        setMiAptoReal(datosAlq.apto);
+                    }
+                    if (datosAlq.idPropietario) {
+                        propIdEncontrado = datosAlq.idPropietario;
+                        setIdPropietarioBD(datosAlq.idPropietario);
+                    }
+                    if (datosAlq.nombrePropietario) {
+                        setNombrePropietarioReal(datosAlq.nombrePropietario);
+                    }
+                    // Si es inquilino con permiso autorizado para pagar mantenimiento, cargamos sus cifras
+                    if (soyInquilino && datosAlq.mantenimiento?.autorizado) {
+                        balanceActualNum = Number(datosAlq.mantenimiento.balance ?? 0);
+                        setBalanceMant(balanceActualNum);
+                        setRecibidoMant(Number(datosAlq.mantenimiento.totalAbonado ?? 0));
+                        setCuotaReferenciaMes(Number(datosAlq.mantenimiento.cuotaReferencia ?? 858));
+                        setUltimoMesRegistrado(datosAlq.mantenimiento.ultimoMesRegistrado || 'Al corriente');
+                        setMesesAdeudados(
+                            Array.isArray(datosAlq.mantenimiento.mesesAdeudados)
+                                ? datosAlq.mantenimiento.mesesAdeudados
+                                : []
+                        );
+                    }
+                }
+            }
 
             if (!soyInquilino && resProps?.ok) {
                 const dataProps = await resProps.json();
@@ -324,18 +455,241 @@ export default function PropietarioDashboard() {
         }
     };
 
+    const inquilinoPuedeMant = Boolean(esInquilino && panelAlquiler?.mantenimiento?.autorizado);
+    const puedeVerYPagarMant = !esInquilino || inquilinoPuedeMant;
+
     const deudaTotalMant = balanceMant < 0 ? Math.abs(balanceMant) : 0;
     const deudaTotalGas = facturasGasPendientes.reduce((acc, f) => acc + f.totalPagar, 0);
     const cargosPendientes = misCargos.filter((c) => c.estado !== 'PAGADO' && c.estado !== 'EXONERADO');
     const deudaTotalCargos = cargosPendientes.reduce((acc, c) => acc + Number(c.montoPendiente || 0), 0);
 
+    const pagosAlquilerPendientes = (panelAlquiler?.pagosAlquiler || []).filter(
+        (p) => p.estado === 'PENDIENTE_VALIDACION'
+    );
+    const monedaContrato = panelAlquiler?.contrato?.moneda || 'RD$';
+    const montoAlquilerContrato = Number(panelAlquiler?.contrato?.montoAlquiler || 0);
+
+    // ========================================================================
+    // ACCIONES DE INQUILINO & ALQUILER (FASE 4)
+    // ========================================================================
+    const abrirWhatsAppContacto = async (telefono?: string | null, nombre?: string) => {
+        const telRaw = String(telefono || '').trim();
+        if (!telRaw || telRaw === 'Sin teléfono') {
+            ResiAlert.warning('Sin Teléfono', 'No hay un número de teléfono registrado.');
+            return;
+        }
+        let limpio = telRaw.replace(/\D/g, '');
+        if (limpio.length === 10 && /^(809|829|849)/.test(limpio)) limpio = `1${limpio}`;
+        const url = `https://wa.me/${limpio}?text=${encodeURIComponent(`Hola ${nombre || ''}, te escribo desde ResiFlow respecto al Apto ${miAptoReal}.`)}`;
+        try {
+            if (Platform.OS === 'web' && typeof window !== 'undefined') window.open(url, '_blank');
+            else await Linking.openURL(url);
+        } catch {
+            ResiAlert.error('Error', 'No se pudo abrir WhatsApp.');
+        }
+    };
+
+    const abrirModalGestionarInquilino = () => {
+        const inq = panelAlquiler?.inquilino;
+        const cont = panelAlquiler?.contrato;
+        setInqNombre(inq?.nombre || '');
+        setInqUsername(inq?.username || '');
+        setInqTelefono(inq?.telefono && inq.telefono !== 'Sin teléfono' ? inq.telefono : '');
+        setInqPassword('');
+        setVerInqPass(false);
+        setAlqMonto(cont && Number(cont.montoAlquiler) > 0 ? String(cont.montoAlquiler) : '');
+        setAlqMoneda(cont?.moneda === 'US$' ? 'US$' : 'RD$');
+        setAlqDiaCorte(cont?.diaCorte ? String(cont.diaCorte) : '1');
+        setAlqPuedeMant(Boolean(cont?.puedePagarMantenimiento));
+        setAlqNotas(cont?.notas || '');
+        setModalInquilinoVisible(true);
+    };
+
+    const guardarInquilinoYContrato = async () => {
+        if (!inqNombre.trim() || !inqUsername.trim()) {
+            ResiAlert.warning('Datos Obligatorios', 'Ingresa el nombre y el usuario de acceso para tu inquilino.');
+            return;
+        }
+        if (!panelAlquiler?.inquilino && inqPassword.trim().length < 4) {
+            ResiAlert.warning('Contraseña Requerida', 'Asigna una contraseña inicial de al menos 4 caracteres.');
+            return;
+        }
+        const diaNum = Math.min(31, Math.max(1, parseInt(alqDiaCorte, 10) || 1));
+        const montoNum = Math.max(0, parseFloat(alqMonto) || 0);
+
+        setGuardandoInquilino(true);
+        try {
+            const res = await fetch(`${API_BASE}/alquiler/inquilino`, {
+                method: 'POST',
+                headers: SessionStore.getAuthHeaders(true),
+                body: JSON.stringify({
+                    nombre: inqNombre.trim(),
+                    username: inqUsername.trim(),
+                    telefono: inqTelefono.trim() || 'Sin teléfono',
+                    password: inqPassword.trim() || undefined,
+                    montoAlquiler: montoNum,
+                    moneda: alqMoneda,
+                    diaCorte: diaNum,
+                    puedePagarMantenimiento: alqPuedeMant,
+                    notas: alqNotas.trim(),
+                    estadoContrato: 'ACTIVO',
+                }),
+            });
+            if (SessionStore.handleUnauthorized(res.status, router)) return;
+
+            if (res.ok) {
+                const actualizado = await res.json();
+                setPanelAlquiler(actualizado);
+                setModalInquilinoVisible(false);
+                ResiAlert.success(
+                    panelAlquiler?.inquilino ? 'Inquilino Actualizado' : 'Inquilino Creado',
+                    `La cuenta @${inqUsername.trim()} quedó activa para tu Apto ${miAptoReal}.` +
+                    (alqPuedeMant
+                        ? ' Puede pagar mantenimiento al administrador y subirte comprobantes de alquiler.'
+                        : ' Solo verá sus servicios, gas y alquiler privado (sin ver tu balance de mantenimiento).')
+                );
+            } else {
+                const err = await res.json().catch(() => null);
+                ResiAlert.error('No se pudo guardar', err?.message || 'Verifica que el usuario no esté en uso.');
+            }
+        } catch {
+            ResiAlert.error('Error de Conexión', 'No se pudo conectar con el servidor.');
+        } finally {
+            setGuardandoInquilino(false);
+        }
+    };
+
+    const confirmarRevocarInquilino = () => {
+        const inq = panelAlquiler?.inquilino;
+        if (!inq) return;
+        ResiAlert.confirm({
+            titulo: '¿Revocar Acceso de Inquilino?',
+            mensaje: `Se eliminará la cuenta @${inq.username} (${inq.nombre}). Tu historial de pagos de alquiler anteriores se conservará intacto.`,
+            textoConfirmar: 'Sí, Revocar',
+            peligro: true,
+            onConfirm: async () => {
+                try {
+                    const res = await fetch(`${API_BASE}/alquiler/inquilino`, {
+                        method: 'DELETE',
+                        headers: SessionStore.getAuthHeaders(),
+                    });
+                    if (SessionStore.handleUnauthorized(res.status, router)) return;
+                    if (res.ok) {
+                        setModalInquilinoVisible(false);
+                        await cargarEstadoCompletoUnidad();
+                        ResiAlert.toast('Acceso de inquilino revocado', 'INFO');
+                    }
+                } catch {
+                    ResiAlert.error('Error', 'No se pudo revocar la cuenta del inquilino.');
+                }
+            },
+        });
+    };
+
+    const abrirModalPagoAlquiler = () => {
+        const periodoSug = panelAlquiler?.resumenAlquiler?.periodoActual || 'Mes Actual';
+        setPagoAlqPeriodo(periodoSug);
+        setPagoAlqMonto(montoAlquilerContrato > 0 ? montoAlquilerContrato.toFixed(2) : '');
+        setPagoAlqMetodo('TRANSFERENCIA');
+        setPagoAlqConcepto(`Alquiler ${periodoSug} - Apto ${miAptoReal}`);
+        setPagoAlqNotaProp('');
+        setPagoAlqVoucherUri(null);
+        setModalPagoAlqVisible(true);
+    };
+
+    const confirmarPagoAlquiler = async () => {
+        const montoNum = parseFloat(pagoAlqMonto) || 0;
+        if (montoNum <= 0) {
+            ResiAlert.warning('Monto Inválido', 'Ingresa un monto de alquiler mayor a 0.');
+            return;
+        }
+        if (!pagoAlqPeriodo.trim()) {
+            ResiAlert.warning('Período Requerido', 'Indica el mes que corresponde (ej: Diciembre 2026).');
+            return;
+        }
+
+        setEnviandoPagoAlq(true);
+        try {
+            const res = await fetch(`${API_BASE}/alquiler/pagos`, {
+                method: 'POST',
+                headers: SessionStore.getAuthHeaders(true),
+                body: JSON.stringify({
+                    periodo: pagoAlqPeriodo.trim(),
+                    monto: montoNum,
+                    metodoPago: pagoAlqMetodo,
+                    concepto: pagoAlqConcepto.trim() || `Alquiler ${pagoAlqPeriodo.trim()} - Apto ${miAptoReal}`,
+                    comprobanteImgBase64: aBase64Puro(pagoAlqVoucherUri),
+                    notaPropietario: !esInquilino ? pagoAlqNotaProp.trim() : undefined,
+                    estado: !esInquilino ? 'APROBADO' : 'PENDIENTE_VALIDACION',
+                    fechaPago: new Date().toISOString(),
+                }),
+            });
+            if (SessionStore.handleUnauthorized(res.status, router)) return;
+
+            if (res.ok) {
+                setModalPagoAlqVisible(false);
+                await cargarEstadoCompletoUnidad();
+                ResiAlert.success(
+                    esInquilino ? 'Comprobante de Alquiler Enviado' : 'Cobro de Alquiler Registrado',
+                    esInquilino
+                        ? 'Tu comprobante fue enviado de forma privada al propietario para su aprobación.'
+                        : 'El pago de alquiler fue registrado y aprobado en tu historial privado.'
+                );
+            } else {
+                const err = await res.json().catch(() => null);
+                ResiAlert.error('No se pudo registrar', err?.message || 'Error guardando el pago de alquiler.');
+            }
+        } catch {
+            ResiAlert.error('Error de Conexión', 'No se pudo conectar con el servidor.');
+        } finally {
+            setEnviandoPagoAlq(false);
+        }
+    };
+
+    const validarPagoAlquilerRapido = (pago: PagoAlquilerItem, nuevoEstado: 'APROBADO' | 'RECHAZADO') => {
+        const ejecutar = async () => {
+            try {
+                const res = await fetch(`${API_BASE}/alquiler/pagos/${pago.id}`, {
+                    method: 'PUT',
+                    headers: SessionStore.getAuthHeaders(true),
+                    body: JSON.stringify({ estado: nuevoEstado }),
+                });
+                if (SessionStore.handleUnauthorized(res.status, router)) return;
+                if (res.ok) {
+                    await cargarEstadoCompletoUnidad();
+                    ResiAlert.toast(
+                        nuevoEstado === 'APROBADO' ? 'Alquiler aprobado ✓' : 'Comprobante rechazado',
+                        nuevoEstado === 'APROBADO' ? 'SUCCESS' : 'INFO'
+                    );
+                }
+            } catch {
+                ResiAlert.error('Error', 'No se pudo actualizar el pago de alquiler.');
+            }
+        };
+
+        if (nuevoEstado === 'RECHAZADO') {
+            ResiAlert.confirm({
+                titulo: '¿Rechazar Comprobante de Alquiler?',
+                mensaje: `Se rechazará el pago de ${pago.moneda} ${Number(pago.monto).toLocaleString()} (${pago.periodo}) y se notificará a ${pago.nombreInquilino || 'tu inquilino'}.`,
+                textoConfirmar: 'Sí, Rechazar',
+                peligro: true,
+                onConfirm: () => void ejecutar(),
+            });
+        } else {
+            void ejecutar();
+        }
+    };
+
+    // ========================================================================
+    // ACCIONES DE PAGOS DEL RESIDENCIAL (MANTENIMIENTO / SERVICIOS / GAS)
+    // ========================================================================
     const abrirModalPago = (
         tipo: 'MANTENIMIENTO' | 'GAS' | 'EXTRA',
         montoSugerido?: number,
         conceptoSugerido?: string,
         cargoItem?: MiCargoItem
     ) => {
-        if (esInquilino && tipo === 'MANTENIMIENTO') return;
+        if (!puedeVerYPagarMant && tipo === 'MANTENIMIENTO') return;
 
         setCuentaSeleccionada(tipo);
         setCargoUnidadSeleccionado(cargoItem || null);
@@ -364,7 +718,9 @@ export default function PropietarioDashboard() {
                 `Pago Consumo Gas GLP (${facturasGasPendientes.map((f) => f.fecha).join(', ') || 'Medidor'}) - Apto ${miAptoReal}`
             );
         } else {
-            const montoExtra = cargoItem ? Number(cargoItem.montoPendiente || cargoItem.montoAsignado) : (montoSugerido || 0);
+            const montoExtra = cargoItem
+                ? Number(cargoItem.montoPendiente || cargoItem.montoAsignado)
+                : montoSugerido || 0;
             setMontoPago(montoExtra > 0 ? montoExtra.toFixed(2) : '');
             setEtiquetaVoucher(
                 cargoItem
@@ -376,7 +732,7 @@ export default function PropietarioDashboard() {
         setModalVisible(true);
     };
 
-    const seleccionarImagenVoucher = async () => {
+    const seleccionarImagenGenerica = async (onSelect: (uri: string) => void) => {
         if (Platform.OS === 'web' && typeof document !== 'undefined') {
             const input = document.createElement('input');
             input.type = 'file';
@@ -385,7 +741,7 @@ export default function PropietarioDashboard() {
                 const file = e.target?.files?.[0];
                 if (file) {
                     const reader = new FileReader();
-                    reader.onload = () => setImagenVoucherUri(reader.result as string);
+                    reader.onload = () => onSelect(reader.result as string);
                     reader.readAsDataURL(file);
                 }
             };
@@ -405,7 +761,7 @@ export default function PropietarioDashboard() {
             });
 
             if (!result.canceled && result.assets && result.assets[0].base64) {
-                setImagenVoucherUri(`data:image/jpeg;base64,${result.assets[0].base64}`);
+                onSelect(`data:image/jpeg;base64,${result.assets[0].base64}`);
                 ResiAlert.toast('Voucher adjuntado correctamente', 'SUCCESS');
             }
         }
@@ -421,7 +777,12 @@ export default function PropietarioDashboard() {
             return;
         }
 
-        const idPropTarget = cargoUnidadSeleccionado?.idPropietario ?? idPropietarioBD;
+        const idPropTarget =
+            cargoUnidadSeleccionado?.idPropietario ??
+            idPropietarioBD ??
+            panelAlquiler?.idPropietario ??
+            null;
+
         if (!esInquilino && !idPropTarget) {
             ResiAlert.error(
                 'Unidad No Vinculada',
@@ -508,33 +869,132 @@ export default function PropietarioDashboard() {
 
     return (
         <ScrollView style={[styles.container, { backgroundColor: colors.bg }]} contentContainerStyle={styles.content}>
-            {/* BANNER EXCLUSIVO PARA INQUILINO (NO MUESTRA FINANZAS PRIVADAS DEL PROPIETARIO) */}
-            {esInquilino ? (
-                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.primary }]}>
-                    <Text style={[styles.tagBlue, { color: colors.primary }]}>
-                        PORTAL DE INQUILINO • APTO {miAptoReal}
-                    </Text>
-                    <Text style={[styles.cardTitle, { color: colors.text }]}>
-                        Hola, {session?.nombre}
-                    </Text>
-                    <Text style={{ fontSize: 13, color: colors.subText, marginTop: 4 }}>
-                        Desde aquí puedes consultar tu consumo de Gas GLP, pagar servicios o reparaciones asignadas, reservar áreas comunes y reportar averías.
-                    </Text>
-                    <TouchableOpacity
-                        style={[styles.secondaryDarkBtn, { backgroundColor: colors.primary, marginTop: 14 }]}
-                        onPress={() => router.push('/(propietario)/mis-pagos')}
-                    >
-                        <Feather name="file-text" size={16} color="#FFFFFF" />
-                        <Text style={styles.secondaryDarkBtnText}>Ver Mis Comprobantes Reportados</Text>
-                    </TouchableOpacity>
+            {/* ========================================================================
+                VISTA INQUILINO: BIENVENIDA + ALQUILER PRIVADO CON EL PROPIETARIO
+               ======================================================================== */}
+            {esInquilino && (
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: amberAccent }]}>
+                    <View style={styles.headerRow}>
+                        <View style={{ flex: 1 }}>
+                            <Text style={[styles.tagBlue, { color: amberAccent }]}>
+                                ALQUILER DEL INMUEBLE • PRIVADO CON PROPIETARIO
+                            </Text>
+                            <Text style={[styles.cardTitle, { color: colors.text }]}>
+                                Apto {miAptoReal} • Hola, {session?.nombre}
+                            </Text>
+                            <Text style={{ fontSize: 12, color: colors.subText, marginTop: 2 }}>
+                                Propietario: {panelAlquiler?.nombrePropietario || nombrePropietarioReal}
+                            </Text>
+                        </View>
+                        <View
+                            style={[
+                                styles.statusBadgeGreen,
+                                {
+                                    backgroundColor: panelAlquiler?.resumenAlquiler?.pagadoMesActual
+                                        ? colors.successBg
+                                        : pagosAlquilerPendientes.length > 0
+                                            ? colors.warningBg
+                                            : colors.primarySoft,
+                                },
+                            ]}
+                        >
+                            <Text
+                                style={[
+                                    styles.statusBadgeText,
+                                    {
+                                        color: panelAlquiler?.resumenAlquiler?.pagadoMesActual
+                                            ? colors.success
+                                            : pagosAlquilerPendientes.length > 0
+                                                ? colors.warning
+                                                : colors.primary,
+                                    },
+                                ]}
+                            >
+                                {panelAlquiler?.resumenAlquiler?.pagadoMesActual
+                                    ? `● ${panelAlquiler.resumenAlquiler.periodoActual.toUpperCase()} PAGADO`
+                                    : pagosAlquilerPendientes.length > 0
+                                        ? `⏳ ${pagosAlquilerPendientes.length} EN REVISIÓN`
+                                        : `● ${panelAlquiler?.resumenAlquiler?.periodoActual?.toUpperCase() || 'MES ACTUAL'}`}
+                            </Text>
+                        </View>
+                    </View>
+
+                    <View style={styles.metricsRow}>
+                        <View style={[styles.metricBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                            <Text style={[styles.metricLabel, { color: colors.subText }]}>Cuota Mensual de Alquiler</Text>
+                            <Text style={[styles.metricVal, { color: colors.text }]}>
+                                {montoAlquilerContrato > 0
+                                    ? `${monedaContrato} ${montoAlquilerContrato.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+                                    : 'No definida'}
+                            </Text>
+                            <Text style={[styles.metricSub, { color: colors.subText }]}>
+                                Día de pago: {panelAlquiler?.contrato?.diaCorte || 1} de cada mes
+                            </Text>
+                        </View>
+
+                        <View style={[styles.metricBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                            <Text style={[styles.metricLabel, { color: colors.subText }]}>Alquiler Pagado (Aprobado)</Text>
+                            <Text style={[styles.metricVal, { color: colors.success }]}>
+                                {monedaContrato}{' '}
+                                {Number(panelAlquiler?.resumenAlquiler?.totalAprobado || 0).toLocaleString('en-US', {
+                                    minimumFractionDigits: 2,
+                                })}
+                            </Text>
+                            <Text style={[styles.metricSub, { color: colors.subText }]}>
+                                Histórico privado con tu propietario
+                            </Text>
+                        </View>
+                    </View>
+
+                    {panelAlquiler?.contrato?.notas ? (
+                        <View style={[styles.infoNoteBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                            <Feather name="info" size={15} color={amberAccent} />
+                            <Text style={{ fontSize: 12, color: colors.text, flex: 1 }}>
+                                <Text style={{ fontWeight: '800' }}>Datos de pago del propietario: </Text>
+                                {panelAlquiler.contrato.notas}
+                            </Text>
+                        </View>
+                    ) : null}
+
+                    <View style={styles.buttonsRow}>
+                        <TouchableOpacity
+                            style={[styles.payPrimaryBtn, { backgroundColor: '#B45309' }]}
+                            onPress={abrirModalPagoAlquiler}
+                        >
+                            <Feather name="upload" size={17} color="#FFFFFF" />
+                            <Text style={styles.payPrimaryBtnText}>Reportar Pago de Alquiler</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                            style={[
+                                styles.secondaryDarkBtn,
+                                {
+                                    backgroundColor: darkMode ? colors.inputBg : '#2D3E4E',
+                                    borderColor: colors.border,
+                                    borderWidth: darkMode ? 1 : 0,
+                                },
+                            ]}
+                            onPress={() => router.push('/(propietario)/mis-pagos')}
+                        >
+                            <Feather name="file-text" size={16} color="#FFFFFF" />
+                            <Text style={styles.secondaryDarkBtnText}>Historial de Alquiler & Recibos</Text>
+                        </TouchableOpacity>
+                    </View>
                 </View>
-            ) : (
-                /* CUENTA 1: MANTENIMIENTO DEL RESIDENCIAL (SOLO PROPIETARIO) */
+            )}
+
+            {/* ========================================================================
+                CUENTA 1: MANTENIMIENTO DEL RESIDENCIAL
+                (Propietario siempre la ve; Inquilino solo si el Propietario lo autorizó)
+               ======================================================================== */}
+            {puedeVerYPagarMant && (
                 <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
                     <View style={styles.headerRow}>
                         <View>
                             <Text style={[styles.tagBlue, { color: colors.primary }]}>
-                                CUENTA 1 • MANTENIMIENTO DEL RESIDENCIAL
+                                {esInquilino
+                                    ? 'MANTENIMIENTO DEL RESIDENCIAL • AUTORIZADO POR PROPIETARIO'
+                                    : 'CUENTA 1 • MANTENIMIENTO DEL RESIDENCIAL'}
                             </Text>
                             <Text style={[styles.cardTitle, { color: colors.text }]}>
                                 Apto {miAptoReal} • Propietario: {nombrePropietarioReal}
@@ -671,10 +1131,10 @@ export default function PropietarioDashboard() {
                             <Feather name="check-circle" size={18} color={colors.success} />
                             <View style={{ flex: 1 }}>
                                 <Text style={[styles.upToDateTitle, { color: colors.success }]}>
-                                    ¡Estás 100% al día con el mantenimiento del residencial!
+                                    ¡Al día con el mantenimiento del residencial!
                                 </Text>
                                 <Text style={[styles.upToDateSub, { color: colors.success }]}>
-                                    No tienes meses pendientes. Tu total histórico abonado es de RD${' '}
+                                    No hay meses pendientes. Total histórico abonado: RD${' '}
                                     {recibidoMant.toLocaleString('en-US', { minimumFractionDigits: 2 })}.
                                 </Text>
                             </View>
@@ -685,7 +1145,7 @@ export default function PropietarioDashboard() {
                         <View style={[styles.pendingReviewBanner, { backgroundColor: colors.warningBg }]}>
                             <Feather name="clock" size={15} color={colors.warning} />
                             <Text style={[styles.pendingReviewText, { color: colors.warning }]}>
-                                Tienes {pagosEnRevisionMant} comprobante(s) de mantenimiento en revisión por el administrador.
+                                Hay {pagosEnRevisionMant} comprobante(s) de mantenimiento en revisión por el administrador.
                             </Text>
                         </View>
                     )}
@@ -703,25 +1163,300 @@ export default function PropietarioDashboard() {
                             </Text>
                         </TouchableOpacity>
 
-                        <TouchableOpacity
-                            style={[
-                                styles.secondaryDarkBtn,
-                                {
-                                    backgroundColor: darkMode ? colors.inputBg : '#2D3E4E',
-                                    borderColor: colors.border,
-                                    borderWidth: darkMode ? 1 : 0,
-                                },
-                            ]}
-                            onPress={() => router.push('/(propietario)/mis-pagos')}
-                        >
-                            <Feather name="file-text" size={17} color="#FFFFFF" />
-                            <Text style={styles.secondaryDarkBtnText}>Ver Mis Recibos y PDF</Text>
-                        </TouchableOpacity>
+                        {!esInquilino && (
+                            <TouchableOpacity
+                                style={[
+                                    styles.secondaryDarkBtn,
+                                    {
+                                        backgroundColor: darkMode ? colors.inputBg : '#2D3E4E',
+                                        borderColor: colors.border,
+                                        borderWidth: darkMode ? 1 : 0,
+                                    },
+                                ]}
+                                onPress={() => router.push('/(propietario)/mis-pagos')}
+                            >
+                                <Feather name="file-text" size={17} color="#FFFFFF" />
+                                <Text style={styles.secondaryDarkBtnText}>Ver Mis Recibos y PDF</Text>
+                            </TouchableOpacity>
+                        )}
                     </View>
                 </View>
             )}
 
-            {/* SECCIÓN NUEVA: SERVICIOS Y REPARACIONES EXTRAORDINARIAS */}
+            {/* ========================================================================
+                FASE 4 (SOLO PROPIETARIO): MI INQUILINO & ALQUILER PRIVADO
+               ======================================================================== */}
+            {!esInquilino && (
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: amberAccent }]}>
+                    <View style={styles.headerRow}>
+                        <View style={{ flex: 1 }}>
+                            <Text style={[styles.tagBlue, { color: amberAccent }]}>
+                                MI INQUILINO & ALQUILER • 100% PRIVADO (NO VISIBLE PARA ADMIN)
+                            </Text>
+                            <Text style={[styles.cardTitle, { color: colors.text }]}>
+                                Gestión de Inquilino - Apto {miAptoReal}
+                            </Text>
+                        </View>
+                        <View
+                            style={[
+                                styles.statusBadgeGreen,
+                                {
+                                    backgroundColor: pagosAlquilerPendientes.length > 0
+                                        ? colors.warningBg
+                                        : panelAlquiler?.inquilino
+                                            ? colors.successBg
+                                            : colors.inputBg,
+                                },
+                            ]}
+                        >
+                            <Text
+                                style={[
+                                    styles.statusBadgeText,
+                                    {
+                                        color: pagosAlquilerPendientes.length > 0
+                                            ? colors.warning
+                                            : panelAlquiler?.inquilino
+                                                ? colors.success
+                                                : colors.subText,
+                                    },
+                                ]}
+                            >
+                                {pagosAlquilerPendientes.length > 0
+                                    ? `⏳ ${pagosAlquilerPendientes.length} ALQUILER POR VALIDAR`
+                                    : panelAlquiler?.inquilino
+                                        ? '● INQUILINO ACTIVO'
+                                        : 'SIN INQUILINO'}
+                            </Text>
+                        </View>
+                    </View>
+
+                    {!panelAlquiler?.inquilino ? (
+                        <>
+                            <View
+                                style={[
+                                    styles.upToDateBox,
+                                    { backgroundColor: colors.inputBg, borderColor: colors.border },
+                                ]}
+                            >
+                                <Feather name="key" size={19} color={amberAccent} />
+                                <View style={{ flex: 1 }}>
+                                    <Text style={[styles.upToDateTitle, { color: colors.text }]}>
+                                        ¿Tienes tu apartamento alquilado?
+                                    </Text>
+                                    <Text style={[styles.upToDateSub, { color: colors.subText }]}>
+                                        Crea un usuario para tu inquilino desde aquí. Podrá pagarte el alquiler cada mes con voucher privado (el administrador nunca ve ese dinero) y opcionalmente autorizarlo a pagar el mantenimiento.
+                                    </Text>
+                                </View>
+                            </View>
+
+                            <View style={styles.buttonsRow}>
+                                <TouchableOpacity
+                                    style={[styles.payPrimaryBtn, { backgroundColor: '#B45309' }]}
+                                    onPress={abrirModalGestionarInquilino}
+                                >
+                                    <Feather name="user-plus" size={17} color="#FFFFFF" />
+                                    <Text style={styles.payPrimaryBtnText}>Crear Usuario de Inquilino</Text>
+                                </TouchableOpacity>
+
+                                {(panelAlquiler?.pagosAlquiler?.length || 0) > 0 && (
+                                    <TouchableOpacity
+                                        style={[styles.secondaryDarkBtn, { backgroundColor: colors.inputBg, borderColor: colors.border, borderWidth: 1 }]}
+                                        onPress={() => router.push('/(propietario)/mis-pagos')}
+                                    >
+                                        <Feather name="clock" size={16} color={colors.text} />
+                                        <Text style={[styles.secondaryDarkBtnText, { color: colors.text }]}>
+                                            Ver Historial de Alquiler ({panelAlquiler?.pagosAlquiler.length})
+                                        </Text>
+                                    </TouchableOpacity>
+                                )}
+                            </View>
+                        </>
+                    ) : (
+                        <>
+                            {/* Ficha del Inquilino activo */}
+                            <View style={[styles.tenantSummaryCard, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                                    <View style={{ flex: 1, minWidth: 160 }}>
+                                        <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
+                                            {panelAlquiler.inquilino.nombre}
+                                        </Text>
+                                        <Text style={{ fontSize: 12, color: colors.subText, marginTop: 2 }}>
+                                            Usuario: @{panelAlquiler.inquilino.username} • Tel: {panelAlquiler.inquilino.telefono || 'Sin teléfono'}
+                                        </Text>
+                                    </View>
+                                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                                        {panelAlquiler.inquilino.telefono && panelAlquiler.inquilino.telefono !== 'Sin teléfono' && (
+                                            <TouchableOpacity
+                                                style={[styles.smallActionPill, { backgroundColor: colors.successBg }]}
+                                                onPress={() =>
+                                                    void abrirWhatsAppContacto(
+                                                        panelAlquiler.inquilino?.telefono,
+                                                        panelAlquiler.inquilino?.nombre
+                                                    )
+                                                }
+                                            >
+                                                <Feather name="message-circle" size={13} color={colors.success} />
+                                                <Text style={{ fontSize: 11, fontWeight: '800', color: colors.success }}>
+                                                    WhatsApp
+                                                </Text>
+                                            </TouchableOpacity>
+                                        )}
+                                        <TouchableOpacity
+                                            style={[styles.smallActionPill, { backgroundColor: colors.primarySoft }]}
+                                            onPress={abrirModalGestionarInquilino}
+                                        >
+                                            <Feather name="sliders" size={13} color={colors.primary} />
+                                            <Text style={{ fontSize: 11, fontWeight: '800', color: colors.primary }}>
+                                                Configurar
+                                            </Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                </View>
+
+                                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+                                    <View style={[styles.metaChip, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                                        <Text style={{ fontSize: 11, fontWeight: '800', color: colors.text }}>
+                                            Renta: {montoAlquilerContrato > 0 ? `${monedaContrato} ${montoAlquilerContrato.toLocaleString()}` : 'Sin fijar'} (Día {panelAlquiler.contrato?.diaCorte || 1})
+                                        </Text>
+                                    </View>
+                                    <View
+                                        style={[
+                                            styles.metaChip,
+                                            {
+                                                backgroundColor: panelAlquiler.contrato?.puedePagarMantenimiento
+                                                    ? colors.successBg
+                                                    : colors.card,
+                                                borderColor: panelAlquiler.contrato?.puedePagarMantenimiento
+                                                    ? colors.success
+                                                    : colors.border,
+                                            },
+                                        ]}
+                                    >
+                                        <Text
+                                            style={{
+                                                fontSize: 11,
+                                                fontWeight: '800',
+                                                color: panelAlquiler.contrato?.puedePagarMantenimiento
+                                                    ? colors.success
+                                                    : colors.subText,
+                                            }}
+                                        >
+                                            {panelAlquiler.contrato?.puedePagarMantenimiento
+                                                ? '✓ Autorizado a pagar Mantenimiento'
+                                                : '✕ Sin acceso a Mantenimiento'}
+                                        </Text>
+                                    </View>
+                                </View>
+                            </View>
+
+                            {/* Comprobantes de alquiler pendientes de aprobación rápida */}
+                            {pagosAlquilerPendientes.length > 0 && (
+                                <View
+                                    style={[
+                                        styles.gasBreakdownBox,
+                                        {
+                                            backgroundColor: darkMode ? '#451a03' : '#FFFBEB',
+                                            borderColor: colors.warning,
+                                            marginTop: 12,
+                                        },
+                                    ]}
+                                >
+                                    <Text style={[styles.gasBreakdownTitle, { color: colors.warning }]}>
+                                        Comprobantes de Alquiler por Validar ({pagosAlquilerPendientes.length}):
+                                    </Text>
+                                    {pagosAlquilerPendientes.map((pa) => {
+                                        const urlImg = resolverUrlImagen(pa.comprobanteUrl);
+                                        return (
+                                            <View
+                                                key={pa.id}
+                                                style={[
+                                                    styles.pendingRentRow,
+                                                    { backgroundColor: colors.card, borderColor: colors.border },
+                                                ]}
+                                            >
+                                                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                                    <View style={{ flex: 1 }}>
+                                                        <Text style={{ fontSize: 13, fontWeight: '800', color: colors.text }}>
+                                                            {pa.periodo} • {pa.nombreInquilino || 'Inquilino'}
+                                                        </Text>
+                                                        <Text style={{ fontSize: 11, color: colors.subText }}>
+                                                            {pa.concepto} ({pa.metodoPago})
+                                                        </Text>
+                                                    </View>
+                                                    <Text style={{ fontSize: 15, fontWeight: '900', color: colors.success }}>
+                                                        {pa.moneda} {Number(pa.monto).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                                                    </Text>
+                                                </View>
+                                                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+                                                    <TouchableOpacity
+                                                        style={[styles.miniRentBtn, { backgroundColor: colors.success }]}
+                                                        onPress={() => validarPagoAlquilerRapido(pa, 'APROBADO')}
+                                                    >
+                                                        <Feather name="check" size={13} color="#FFFFFF" />
+                                                        <Text style={styles.miniRentBtnTxt}>Aprobar</Text>
+                                                    </TouchableOpacity>
+                                                    <TouchableOpacity
+                                                        style={[styles.miniRentBtn, { backgroundColor: colors.danger }]}
+                                                        onPress={() => validarPagoAlquilerRapido(pa, 'RECHAZADO')}
+                                                    >
+                                                        <Feather name="x" size={13} color="#FFFFFF" />
+                                                        <Text style={styles.miniRentBtnTxt}>Rechazar</Text>
+                                                    </TouchableOpacity>
+                                                    {urlImg && (
+                                                        <TouchableOpacity
+                                                            style={[styles.miniRentBtn, { backgroundColor: colors.primarySoft }]}
+                                                            onPress={() =>
+                                                                setSoporteVisor({
+                                                                    titulo: `Alquiler ${pa.periodo} • ${pa.moneda} ${Number(pa.monto).toLocaleString()}`,
+                                                                    url: urlImg,
+                                                                })
+                                                            }
+                                                        >
+                                                            <Feather name="image" size={13} color={colors.primary} />
+                                                            <Text style={[styles.miniRentBtnTxt, { color: colors.primary }]}>
+                                                                Ver Voucher
+                                                            </Text>
+                                                        </TouchableOpacity>
+                                                    )}
+                                                </View>
+                                            </View>
+                                        );
+                                    })}
+                                </View>
+                            )}
+
+                            <View style={[styles.buttonsRow, { marginTop: 12 }]}>
+                                <TouchableOpacity
+                                    style={[styles.payPrimaryBtn, { backgroundColor: '#B45309' }]}
+                                    onPress={abrirModalPagoAlquiler}
+                                >
+                                    <Feather name="plus-circle" size={17} color="#FFFFFF" />
+                                    <Text style={styles.payPrimaryBtnText}>Registrar Cobro de Alquiler</Text>
+                                </TouchableOpacity>
+
+                                <TouchableOpacity
+                                    style={[
+                                        styles.secondaryDarkBtn,
+                                        {
+                                            backgroundColor: darkMode ? colors.inputBg : '#2D3E4E',
+                                            borderColor: colors.border,
+                                            borderWidth: darkMode ? 1 : 0,
+                                        },
+                                    ]}
+                                    onPress={() => router.push('/(propietario)/mis-pagos')}
+                                >
+                                    <Feather name="file-text" size={16} color="#FFFFFF" />
+                                    <Text style={styles.secondaryDarkBtnText}>
+                                        Historial Privado ({panelAlquiler.pagosAlquiler.length})
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
+                        </>
+                    )}
+                </View>
+            )}
+
+            {/* SERVICIOS Y REPARACIONES EXTRAORDINARIAS */}
             <View style={[styles.card, { backgroundColor: colors.card, borderColor: purpleAccent }]}>
                 <View style={styles.headerRow}>
                     <View style={{ flex: 1 }}>
@@ -789,7 +1524,8 @@ export default function PropietarioDashboard() {
                                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                                         <View style={{ flex: 1 }}>
                                             <Text style={{ fontSize: 10, fontWeight: '800', color: purpleAccent }}>
-                                                {cargo.categoria}{cargo.fechaLimite ? ` • Vence: ${cargo.fechaLimite}` : ''}
+                                                {cargo.categoria}
+                                                {cargo.fechaLimite ? ` • Vence: ${cargo.fechaLimite}` : ''}
                                             </Text>
                                             <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text, marginTop: 2 }}>
                                                 {cargo.titulo}
@@ -849,7 +1585,7 @@ export default function PropietarioDashboard() {
                 )}
             </View>
 
-            {/* CUENTA 2: MEDIDOR DE GAS GLP COMÚN */}
+            {/* MEDIDOR DE GAS GLP COMÚN */}
             <View style={[styles.card, { backgroundColor: colors.card, borderColor: tealAccent }]}>
                 <View style={styles.headerRow}>
                     <View>
@@ -962,7 +1698,368 @@ export default function PropietarioDashboard() {
                 </TouchableOpacity>
             </View>
 
-            {/* MODAL DE REGISTRO DE PAGO */}
+            {/* ========================================================================
+                MODAL FASE 4: GESTIONAR INQUILINO & CONTRATO (SOLO PROPIETARIO)
+               ======================================================================== */}
+            <Modal
+                visible={modalInquilinoVisible}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setModalInquilinoVisible(false)}
+            >
+                <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                    style={[
+                        styles.modalBackdrop,
+                        { backgroundColor: darkMode ? 'rgba(0,0,0,0.8)' : 'rgba(15, 23, 42, 0.58)' },
+                    ]}
+                >
+                    <View
+                        style={[
+                            styles.modalCard,
+                            { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 },
+                        ]}
+                    >
+                        <View style={styles.modalHeader}>
+                            <View style={{ flex: 1 }}>
+                                <Text style={[styles.modalTitle, { color: colors.text }]}>
+                                    {panelAlquiler?.inquilino ? 'Configurar Mi Inquilino' : 'Crear Usuario de Inquilino'}
+                                </Text>
+                                <Text style={{ fontSize: 12, color: colors.subText, marginTop: 2 }}>
+                                    Apto {miAptoReal} • 100% privado (el Admin no ve los datos de alquiler)
+                                </Text>
+                            </View>
+                            <TouchableOpacity onPress={() => setModalInquilinoVisible(false)}>
+                                <Feather name="x" size={22} color={colors.subText} />
+                            </TouchableOpacity>
+                        </View>
+
+                        <ScrollView style={{ maxHeight: 460 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                            <Text style={[styles.label, { color: colors.text }]}>Nombre Completo del Inquilino *</Text>
+                            <TextInput
+                                style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                value={inqNombre}
+                                onChangeText={setInqNombre}
+                                placeholder="Ej: Carlos Méndez"
+                                placeholderTextColor={colors.subText}
+                            />
+
+                            <View style={{ flexDirection: 'row', gap: 10 }}>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={[styles.label, { color: colors.text }]}>Usuario (App) *</Text>
+                                    <TextInput
+                                        style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                        value={inqUsername}
+                                        onChangeText={setInqUsername}
+                                        autoCapitalize="none"
+                                        placeholder="ej: inq_b2"
+                                        placeholderTextColor={colors.subText}
+                                    />
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={[styles.label, { color: colors.text }]}>Teléfono / WhatsApp</Text>
+                                    <TextInput
+                                        style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                        value={inqTelefono}
+                                        onChangeText={setInqTelefono}
+                                        keyboardType="phone-pad"
+                                        placeholder="809-000-0000"
+                                        placeholderTextColor={colors.subText}
+                                    />
+                                </View>
+                            </View>
+
+                            <Text style={[styles.label, { color: colors.text }]}>
+                                Contraseña de Acceso {panelAlquiler?.inquilino ? '(Vacío = mantener actual)' : '*'}
+                            </Text>
+                            <View style={[styles.passRow, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                                <TextInput
+                                    style={[styles.passInput, { color: colors.text }]}
+                                    value={inqPassword}
+                                    onChangeText={setInqPassword}
+                                    secureTextEntry={!verInqPass}
+                                    autoCapitalize="none"
+                                    placeholder={panelAlquiler?.inquilino ? 'Nueva contraseña (opcional)' : 'Mínimo 4 caracteres'}
+                                    placeholderTextColor={colors.subText}
+                                />
+                                <TouchableOpacity onPress={() => setVerInqPass(!verInqPass)}>
+                                    <Feather name={verInqPass ? 'eye-off' : 'eye'} size={16} color={colors.subText} />
+                                </TouchableOpacity>
+                            </View>
+
+                            <Text style={[styles.label, { color: colors.text }]}>Moneda y Renta Mensual</Text>
+                            <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+                                {(['RD$', 'US$'] as const).map((mon) => (
+                                    <TouchableOpacity
+                                        key={mon}
+                                        style={[
+                                            styles.choicePill,
+                                            { backgroundColor: colors.inputBg, borderColor: colors.border, justifyContent: 'center' },
+                                            alqMoneda === mon && { backgroundColor: '#B45309', borderColor: '#B45309' },
+                                        ]}
+                                        onPress={() => setAlqMoneda(mon)}
+                                    >
+                                        <Text style={[styles.choicePillText, { color: alqMoneda === mon ? '#FFFFFF' : colors.text }]}>
+                                            {mon}
+                                        </Text>
+                                    </TouchableOpacity>
+                                ))}
+                                <TextInput
+                                    style={[
+                                        styles.input,
+                                        { flex: 1.5, marginBottom: 0, backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text },
+                                    ]}
+                                    keyboardType="numeric"
+                                    value={alqMonto}
+                                    onChangeText={setAlqMonto}
+                                    placeholder="Ej: 25000"
+                                    placeholderTextColor={colors.subText}
+                                />
+                                <TextInput
+                                    style={[
+                                        styles.input,
+                                        { flex: 0.7, marginBottom: 0, backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text },
+                                    ]}
+                                    keyboardType="numeric"
+                                    value={alqDiaCorte}
+                                    onChangeText={setAlqDiaCorte}
+                                    placeholder="Día (1-31)"
+                                    placeholderTextColor={colors.subText}
+                                />
+                            </View>
+
+                            <View style={[styles.switchBox, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}>
+                                <View style={{ flex: 1, paddingRight: 10 }}>
+                                    <Text style={{ fontSize: 12.5, fontWeight: '800', color: colors.primary }}>
+                                        Permitir pagar Mantenimiento del Residencial
+                                    </Text>
+                                    <Text style={{ fontSize: 11, color: colors.text, marginTop: 2 }}>
+                                        Si lo activas, tu inquilino verá los meses pendientes y podrá subir vouchers de mantenimiento directo al Administrador.
+                                    </Text>
+                                </View>
+                                <Switch
+                                    value={alqPuedeMant}
+                                    onValueChange={setAlqPuedeMant}
+                                    trackColor={{ false: '#CBD5E1', true: colors.primary }}
+                                    thumbColor="#FFFFFF"
+                                />
+                            </View>
+
+                            <Text style={[styles.label, { color: colors.text }]}>
+                                Instrucciones de Transferencia / Notas (Opcional)
+                            </Text>
+                            <TextInput
+                                style={[
+                                    styles.input,
+                                    {
+                                        height: 68,
+                                        paddingTop: 10,
+                                        textAlignVertical: 'top',
+                                        backgroundColor: colors.inputBg,
+                                        borderColor: colors.border,
+                                        color: colors.text,
+                                    },
+                                ]}
+                                multiline
+                                value={alqNotas}
+                                onChangeText={setAlqNotas}
+                                placeholder="Ej: Transferir a Banco Popular #123456789 antes del día 5"
+                                placeholderTextColor={colors.subText}
+                            />
+                        </ScrollView>
+
+                        <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+                            {panelAlquiler?.inquilino && (
+                                <TouchableOpacity
+                                    style={[styles.deleteSmallBtn, { backgroundColor: colors.dangerBg }]}
+                                    onPress={confirmarRevocarInquilino}
+                                >
+                                    <Feather name="trash-2" size={17} color={colors.danger} />
+                                </TouchableOpacity>
+                            )}
+                            <TouchableOpacity
+                                style={[styles.cancelModalBtn, { backgroundColor: colors.inputBg }]}
+                                onPress={() => setModalInquilinoVisible(false)}
+                            >
+                                <Text style={[styles.cancelModalText, { color: colors.subText }]}>Cancelar</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={[
+                                    styles.submitModalBtn,
+                                    { backgroundColor: '#B45309' },
+                                    guardandoInquilino && { opacity: 0.7 },
+                                ]}
+                                disabled={guardandoInquilino}
+                                onPress={() => void guardarInquilinoYContrato()}
+                            >
+                                <Feather name="check-circle" size={17} color="#FFFFFF" />
+                                <Text style={styles.submitModalText}>
+                                    {guardandoInquilino ? 'Guardando...' : 'Guardar Inquilino'}
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </KeyboardAvoidingView>
+            </Modal>
+
+            {/* ========================================================================
+                MODAL FASE 4: REPORTAR O REGISTRAR PAGO DE ALQUILER (PRIVADO)
+               ======================================================================== */}
+            <Modal
+                visible={modalPagoAlqVisible}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setModalPagoAlqVisible(false)}
+            >
+                <KeyboardAvoidingView
+                    behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                    style={[
+                        styles.modalBackdrop,
+                        { backgroundColor: darkMode ? 'rgba(0,0,0,0.8)' : 'rgba(15, 23, 42, 0.58)' },
+                    ]}
+                >
+                    <View
+                        style={[
+                            styles.modalCard,
+                            { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 },
+                        ]}
+                    >
+                        <View style={styles.modalHeader}>
+                            <View style={{ flex: 1 }}>
+                                <Text style={[styles.modalTitle, { color: colors.text }]}>
+                                    {esInquilino ? 'Reportar Pago de Alquiler' : 'Registrar Cobro de Alquiler'}
+                                </Text>
+                                <Text style={{ fontSize: 12, color: colors.subText, marginTop: 2 }}>
+                                    {esInquilino
+                                        ? `Se enviará de forma privada a ${panelAlquiler?.nombrePropietario || 'tu propietario'}`
+                                        : `Quedará aprobado en tu historial privado del Apto ${miAptoReal}`}
+                                </Text>
+                            </View>
+                            <TouchableOpacity onPress={() => setModalPagoAlqVisible(false)}>
+                                <Feather name="x" size={22} color={colors.subText} />
+                            </TouchableOpacity>
+                        </View>
+
+                        <ScrollView style={{ maxHeight: 450 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                            <View style={{ flexDirection: 'row', gap: 10 }}>
+                                <View style={{ flex: 1.2 }}>
+                                    <Text style={[styles.label, { color: colors.text }]}>Mes / Período *</Text>
+                                    <TextInput
+                                        style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                        value={pagoAlqPeriodo}
+                                        onChangeText={setPagoAlqPeriodo}
+                                        placeholder="Ej: Diciembre 2026"
+                                        placeholderTextColor={colors.subText}
+                                    />
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={[styles.label, { color: colors.text }]}>Monto ({monedaContrato}) *</Text>
+                                    <TextInput
+                                        style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                        keyboardType="numeric"
+                                        value={pagoAlqMonto}
+                                        onChangeText={setPagoAlqMonto}
+                                        placeholder="0.00"
+                                        placeholderTextColor={colors.subText}
+                                    />
+                                </View>
+                            </View>
+
+                            <Text style={[styles.label, { color: colors.text }]}>Método de Pago</Text>
+                            <View style={styles.pillGroup}>
+                                {(['TRANSFERENCIA', 'EFECTIVO'] as const).map((m) => (
+                                    <TouchableOpacity
+                                        key={m}
+                                        style={[
+                                            styles.choicePill,
+                                            { flex: 1, alignItems: 'center', backgroundColor: colors.inputBg, borderColor: colors.border },
+                                            pagoAlqMetodo === m && { backgroundColor: '#B45309', borderColor: '#B45309' },
+                                        ]}
+                                        onPress={() => setPagoAlqMetodo(m)}
+                                    >
+                                        <Text style={[styles.choicePillText, { color: pagoAlqMetodo === m ? '#FFFFFF' : colors.text }]}>
+                                            {m}
+                                        </Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
+
+                            <Text style={[styles.label, { color: colors.text }]}>Concepto / Referencia</Text>
+                            <TextInput
+                                style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                value={pagoAlqConcepto}
+                                onChangeText={setPagoAlqConcepto}
+                                placeholder="Ej: Alquiler Diciembre 2026 - Ref #8841"
+                                placeholderTextColor={colors.subText}
+                            />
+
+                            {!esInquilino && (
+                                <>
+                                    <Text style={[styles.label, { color: colors.text }]}>Nota privada (Opcional)</Text>
+                                    <TextInput
+                                        style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                        value={pagoAlqNotaProp}
+                                        onChangeText={setPagoAlqNotaProp}
+                                        placeholder="Ej: Recibido en efectivo"
+                                        placeholderTextColor={colors.subText}
+                                    />
+                                </>
+                            )}
+
+                            <TouchableOpacity
+                                style={[styles.uploadBox, { backgroundColor: colors.inputBg, borderColor: amberAccent }]}
+                                onPress={() => void seleccionarImagenGenerica(setPagoAlqVoucherUri)}
+                            >
+                                <Feather name="image" size={19} color={amberAccent} />
+                                <Text style={[styles.uploadTitle, { color: amberAccent }]}>
+                                    {pagoAlqVoucherUri ? 'Cambiar Comprobante de Alquiler ✓' : 'Adjuntar Foto / Voucher del Alquiler'}
+                                </Text>
+                            </TouchableOpacity>
+
+                            {pagoAlqVoucherUri && (
+                                <View style={[styles.previewImageContainer, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                                    <Image source={{ uri: pagoAlqVoucherUri }} style={styles.previewImage} resizeMode="contain" />
+                                    <TouchableOpacity
+                                        style={[styles.removeImageXBtn, { backgroundColor: colors.danger }]}
+                                        onPress={() => setPagoAlqVoucherUri(null)}
+                                    >
+                                        <Feather name="x" size={14} color="#FFFFFF" />
+                                    </TouchableOpacity>
+                                </View>
+                            )}
+                        </ScrollView>
+
+                        <View style={{ flexDirection: 'row', gap: 12, marginTop: 10 }}>
+                            <TouchableOpacity
+                                style={[styles.cancelModalBtn, { backgroundColor: colors.inputBg }]}
+                                onPress={() => setModalPagoAlqVisible(false)}
+                            >
+                                <Text style={[styles.cancelModalText, { color: colors.subText }]}>Cancelar</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={[
+                                    styles.submitModalBtn,
+                                    { backgroundColor: '#B45309' },
+                                    enviandoPagoAlq && { opacity: 0.7 },
+                                ]}
+                                disabled={enviandoPagoAlq}
+                                onPress={() => void confirmarPagoAlquiler()}
+                            >
+                                <Feather name="check-circle" size={17} color="#FFFFFF" />
+                                <Text style={styles.submitModalText}>
+                                    {enviandoPagoAlq
+                                        ? 'Guardando...'
+                                        : esInquilino
+                                            ? 'Enviar al Propietario'
+                                            : 'Registrar Cobro'}
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </KeyboardAvoidingView>
+            </Modal>
+
+            {/* MODAL DE REGISTRO DE PAGO DEL RESIDENCIAL */}
             <Modal visible={modalVisible} transparent animationType="fade">
                 <View
                     style={[
@@ -993,13 +2090,13 @@ export default function PropietarioDashboard() {
                         <ScrollView style={{ maxHeight: 470 }} showsVerticalScrollIndicator={false}>
                             <Text style={[styles.label, { color: colors.text }]}>¿Qué cuenta deseas pagar?</Text>
                             <View style={styles.pillGroup}>
-                                {(esInquilino
+                                {(puedeVerYPagarMant
                                         ? [
+                                            { id: 'MANTENIMIENTO', label: 'Mantenimiento' },
                                             { id: 'EXTRA', label: 'Servicio / Rep.' },
                                             { id: 'GAS', label: 'Gas GLP' },
                                         ]
                                         : [
-                                            { id: 'MANTENIMIENTO', label: 'Mantenimiento' },
                                             { id: 'EXTRA', label: 'Servicio / Rep.' },
                                             { id: 'GAS', label: 'Gas GLP' },
                                         ]
@@ -1061,7 +2158,7 @@ export default function PropietarioDashboard() {
                                 </View>
                             )}
 
-                            {!esInquilino && cuentaSeleccionada === 'MANTENIMIENTO' && mesesAdeudados.length > 0 && (
+                            {puedeVerYPagarMant && cuentaSeleccionada === 'MANTENIMIENTO' && mesesAdeudados.length > 0 && (
                                 <View style={{ marginBottom: 12 }}>
                                     <Text style={[styles.label, { color: colors.text }]}>
                                         Seleccionar Mes a Pagar:
@@ -1226,7 +2323,7 @@ export default function PropietarioDashboard() {
                                     styles.uploadBox,
                                     { backgroundColor: colors.primarySoft, borderColor: colors.primary },
                                 ]}
-                                onPress={() => void seleccionarImagenVoucher()}
+                                onPress={() => void seleccionarImagenGenerica(setImagenVoucherUri)}
                             >
                                 <Feather name="image" size={20} color={colors.primary} />
                                 <View style={{ flex: 1 }}>
@@ -1288,7 +2385,7 @@ export default function PropietarioDashboard() {
                 </View>
             </Modal>
 
-            {/* VISOR DE COTIZACIÓN / SOPORTE */}
+            {/* VISOR DE COTIZACIÓN / SOPORTE / VOUCHER ALQUILER */}
             <Modal
                 visible={soporteVisor !== null}
                 transparent
@@ -1329,6 +2426,13 @@ const styles = StyleSheet.create({
     metricLabel: { fontSize: 12, fontWeight: '700' },
     metricVal: { fontSize: 22, fontWeight: '900', marginVertical: 4 },
     metricSub: { fontSize: 11, fontWeight: '600' },
+    infoNoteBox: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 14 },
+    tenantSummaryCard: { borderRadius: 14, borderWidth: 1, padding: 14 },
+    smallActionPill: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
+    metaChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8, borderWidth: 1 },
+    pendingRentRow: { borderRadius: 12, borderWidth: 1, padding: 12 },
+    miniRentBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 11, paddingVertical: 7, borderRadius: 8 },
+    miniRentBtnTxt: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' },
     debtBreakdownBox: { borderWidth: 1, borderRadius: 14, padding: 16, marginBottom: 16, gap: 10 },
     debtHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
     debtHeaderTitle: { fontSize: 13, fontWeight: '800' },
@@ -1354,15 +2458,15 @@ const styles = StyleSheet.create({
     gasInvoiceReadings: { fontSize: 11, marginTop: 2 },
     gasInvoiceTotal: { fontSize: 15, fontWeight: '900' },
     buttonsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-    payPrimaryBtn: { flex: 1.2, minWidth: 240, paddingVertical: 14, paddingHorizontal: 16, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+    payPrimaryBtn: { flex: 1.2, minWidth: 230, paddingVertical: 14, paddingHorizontal: 16, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
     payPrimaryBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
-    secondaryDarkBtn: { flex: 1, minWidth: 220, paddingVertical: 14, paddingHorizontal: 16, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+    secondaryDarkBtn: { flex: 1, minWidth: 210, paddingVertical: 14, paddingHorizontal: 16, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
     secondaryDarkBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
     payGasBtn: { paddingVertical: 14, paddingHorizontal: 16, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
     modalBackdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20 },
     modalCard: { width: '100%', maxWidth: 520, borderRadius: 20, padding: 24 },
     modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
-    modalTitle: { fontSize: 19, fontWeight: '800' },
+    modalTitle: { fontSize: 18, fontWeight: '800' },
     label: { fontSize: 12, fontWeight: '700', marginBottom: 6 },
     pillGroup: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
     choicePill: { paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, borderWidth: 1 },
@@ -1370,12 +2474,16 @@ const styles = StyleSheet.create({
     quickMonthBtn: { borderWidth: 1, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
     quickMonthTxt: { fontSize: 11, fontWeight: '800' },
     input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, height: 42, fontSize: 13, marginBottom: 12, outlineStyle: 'none' } as any,
+    passRow: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, height: 42, marginBottom: 12, gap: 8 },
+    passInput: { flex: 1, height: '100%', fontSize: 13, outlineStyle: 'none' } as any,
+    switchBox: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 14 },
+    deleteSmallBtn: { width: 46, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
     uploadBox: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderStyle: 'dashed', borderRadius: 12, padding: 14, marginBottom: 12 },
     uploadTitle: { fontSize: 13, fontWeight: '700' },
     previewImageContainer: { position: 'relative', width: '100%', height: 130, borderRadius: 10, borderWidth: 1, marginBottom: 12, overflow: 'hidden' },
     previewImage: { width: '100%', height: '100%' },
     removeImageXBtn: { position: 'absolute', top: 8, right: 8, width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 4 },
-    cancelModalBtn: { flex: 1, paddingVertical: 13, borderRadius: 12, alignItems: 'center' },
+    cancelModalBtn: { flex: 1, paddingVertical: 13, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
     cancelModalText: { fontSize: 14, fontWeight: '700' },
     submitModalBtn: { flex: 1.5, paddingVertical: 13, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
     submitModalText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },

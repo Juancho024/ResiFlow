@@ -63,6 +63,10 @@ export default function MisPagosScreen() {
     const miAptoSesion = session?.unidad?.replace('Apto. ', '').trim() || 'A-1';
 
     const { colors, darkMode } = useAppTheme();
+    const amberAccent = darkMode ? '#FBBF24' : '#B45309';
+
+    // Selector principal: Pagos del Residencial vs Alquiler Privado
+    const [vistaActiva, setVistaActiva] = useState<'RESIDENCIAL' | 'ALQUILER'>('RESIDENCIAL');
 
     const [cargando, setCargando] = useState(true);
     const [guardandoEdicion, setGuardandoEdicion] = useState(false);
@@ -72,17 +76,32 @@ export default function MisPagosScreen() {
     const [gasPagadoTablaBD, setGasPagadoTablaBD] = useState<number>(0);
     const [pagosBD, setPagosBD] = useState<any[]>([]);
 
+    // FASE 4: Estado de Alquiler Privado y permiso de mantenimiento para Inquilino
+    const [pagosAlquiler, setPagosAlquiler] = useState<any[]>([]);
+    const [monedaAlquiler, setMonedaAlquiler] = useState('RD$');
+    const [nombrePropietarioAlq, setNombrePropietarioAlq] = useState('');
+    const [inquilinoPuedeMant, setInquilinoPuedeMant] = useState(false);
+
     const [filtro, setFiltro] = useState<'TODOS' | 'MANTENIMIENTO' | 'EXTRAORDINARIO' | 'GAS'>('TODOS');
+    const [filtroAlquiler, setFiltroAlquiler] = useState<'TODOS' | 'PENDIENTE_VALIDACION' | 'APROBADO' | 'RECHAZADO'>('TODOS');
     const [busquedaMes, setBusquedaMes] = useState('');
 
     const [voucherEnVisor, setVoucherEnVisor] = useState<any | null>(null);
 
+    // Modal Editar Pago (funciona para Residencial y Alquiler)
     const [modalEditarVisible, setModalEditarVisible] = useState(false);
+    const [editandoEsAlquiler, setEditandoEsAlquiler] = useState(false);
     const [pagoEditando, setPagoEditando] = useState<any | null>(null);
+    const [editPeriodo, setEditPeriodo] = useState('');
     const [editMetodo, setEditMetodo] = useState<'TRANSFERENCIA' | 'EFECTIVO'>('TRANSFERENCIA');
     const [editMonto, setEditMonto] = useState('');
     const [editConcepto, setEditConcepto] = useState('');
     const [editVoucherUri, setEditVoucherUri] = useState<string | null>(null);
+
+    // Modal Rechazar Alquiler con motivo (Propietario)
+    const [modalRechazoAlq, setModalRechazoAlq] = useState<any | null>(null);
+    const [motivoRechazoAlq, setMotivoRechazoAlq] = useState('');
+    const [procesandoAlq, setProcesandoAlq] = useState(false);
 
     useEffect(() => {
         const currentSession = SessionStore.getSession();
@@ -98,18 +117,20 @@ export default function MisPagosScreen() {
         const soyInquilino = SessionStore.getSession()?.rol === 'INQUILINO';
 
         try {
-            const [resProp, resPagos, resGas] = await Promise.all([
+            const [resProp, resPagos, resGas, resAlq] = await Promise.all([
                 soyInquilino
                     ? Promise.resolve(null)
                     : fetch(`${API_BASE}/propietarios?idResidencial=${idResidencial}`, { headers }).catch(() => null),
                 fetch(`${API_BASE}/pagos?idResidencial=${idResidencial}`, { headers }).catch(() => null),
                 fetch(`${API_BASE}/registro-gas?idResidencial=${idResidencial}`, { headers }).catch(() => null),
+                fetch(`${API_BASE}/alquiler/panel`, { headers }).catch(() => null),
             ]);
 
             if (
                 (resProp && SessionStore.handleUnauthorized(resProp.status, router)) ||
                 (resPagos && SessionStore.handleUnauthorized(resPagos.status, router)) ||
-                (resGas && SessionStore.handleUnauthorized(resGas.status, router))
+                (resGas && SessionStore.handleUnauthorized(resGas.status, router)) ||
+                (resAlq && SessionStore.handleUnauthorized(resAlq.status, router))
             ) {
                 return;
             }
@@ -118,7 +139,18 @@ export default function MisPagosScreen() {
             const allPagos = resPagos?.ok ? await resPagos.json() : [];
             const allGas = resGas?.ok ? await resGas.json() : [];
 
-            const aptoBuscadoNorm = normalizarTexto(miAptoSesion);
+            let aptoDesdePanel: string | null = null;
+            if (resAlq?.ok) {
+                const panelData = await resAlq.json();
+                setPagosAlquiler(Array.isArray(panelData?.pagosAlquiler) ? panelData.pagosAlquiler : []);
+                setMonedaAlquiler(panelData?.contrato?.moneda || 'RD$');
+                setNombrePropietarioAlq(panelData?.nombrePropietario || '');
+                setInquilinoPuedeMant(Boolean(soyInquilino && panelData?.mantenimiento?.autorizado));
+                if (panelData?.apto) aptoDesdePanel = panelData.apto;
+                if (panelData?.idPropietario) setIdPropietarioBD(panelData.idPropietario);
+            }
+
+            const aptoBuscadoNorm = normalizarTexto(aptoDesdePanel || miAptoSesion);
             const nombreBuscado = String(session?.nombre || '').trim().toLowerCase();
 
             const miInfo = soyInquilino
@@ -136,7 +168,9 @@ export default function MisPagosScreen() {
                     );
                 });
 
-            const aptoOficial = miInfo ? miInfo.apto || miInfo.numApto || miAptoSesion : miAptoSesion;
+            const aptoOficial = miInfo
+                ? miInfo.apto || miInfo.numApto || miAptoSesion
+                : aptoDesdePanel || miAptoSesion;
             const aptoOficialNorm = normalizarTexto(aptoOficial);
 
             setMiAptoReal(aptoOficial);
@@ -181,19 +215,23 @@ export default function MisPagosScreen() {
         }
     };
 
-    const abrirModalEditar = (pago: any) => {
+    const abrirModalEditar = (pago: any, esAlquiler = false) => {
         if (String(pago.estado || '').toUpperCase() === 'APROBADO') {
             ResiAlert.info(
                 'Recibo Certificado',
-                'Este pago ya fue aprobado por la administración y no puede modificarse.'
+                esAlquiler
+                    ? 'Este pago de alquiler ya fue aprobado por el propietario.'
+                    : 'Este pago ya fue aprobado por la administración y no puede modificarse.'
             );
             return;
         }
+        setEditandoEsAlquiler(esAlquiler);
         setPagoEditando(pago);
         const esEfectivo = String(pago.metodoPago || '').toUpperCase().includes('EFECTIVO');
         setEditMetodo(esEfectivo ? 'EFECTIVO' : 'TRANSFERENCIA');
         setEditMonto(String(pago.monto ?? ''));
         setEditConcepto(String(pago.concepto ?? ''));
+        setEditPeriodo(String(pago.periodo ?? ''));
         setEditVoucherUri(resolverUrlImagen(pago.comprobanteUrl ?? pago.comprobanteImg));
         setModalEditarVisible(true);
     };
@@ -252,112 +290,177 @@ export default function MisPagosScreen() {
         if (montoNum <= 0 || !editConcepto.trim()) {
             ResiAlert.warning(
                 'Datos Incompletos',
-                'Por favor ingresa un monto mayor a RD$ 0.00 y escribe el concepto detallado del pago.'
+                'Por favor ingresa un monto mayor a 0.00 y escribe el concepto del pago.'
             );
             return;
         }
 
         setGuardandoEdicion(true);
         const base64Nuevo = extraerBase64Nuevo(editVoucherUri);
-        const payload: Record<string, any> = {
-            id: pagoEditando.id,
-            idResidencial: pagoEditando.idResidencial || idResidencial,
-            idPropietario: pagoEditando.idPropietario || idPropietarioBD,
-            monto: montoNum,
-            metodoPago: editMetodo,
-            concepto: editConcepto.trim(),
-            tipoCuenta: pagoEditando.tipoCuentaNorm || pagoEditando.tipoCuenta || 'MANTENIMIENTO',
-            idCargoUnidad: pagoEditando.idCargoUnidad ?? null,
-            estado: 'PENDIENTE_VALIDACION',
-            fechaPago: pagoEditando.fechaPago || new Date().toISOString(),
-        };
-
-        if (base64Nuevo) {
-            payload.comprobanteImg = base64Nuevo;
-        } else if (editVoucherUri === null && pagoEditando.comprobanteUrl) {
-            payload.comprobanteUrl = '';
-        } else if (pagoEditando.comprobanteUrl) {
-            payload.comprobanteUrl = pagoEditando.comprobanteUrl;
-        }
 
         try {
-            const res = await fetch(`${API_BASE}/pagos/${pagoEditando.id}`, {
-                method: 'PUT',
-                headers: SessionStore.getAuthHeaders(true),
-                body: JSON.stringify(payload),
-            });
+            if (editandoEsAlquiler) {
+                const payloadAlq: Record<string, any> = {
+                    monto: montoNum,
+                    metodoPago: editMetodo,
+                    periodo: editPeriodo.trim() || pagoEditando.periodo,
+                    concepto: editConcepto.trim(),
+                };
+                if (base64Nuevo) payloadAlq.comprobanteImgBase64 = base64Nuevo;
+                else if (editVoucherUri === null && pagoEditando.comprobanteUrl) payloadAlq.comprobanteUrl = '';
 
-            if (SessionStore.handleUnauthorized(res.status, router)) return;
+                const res = await fetch(`${API_BASE}/alquiler/pagos/${pagoEditando.id}`, {
+                    method: 'PUT',
+                    headers: SessionStore.getAuthHeaders(true),
+                    body: JSON.stringify(payloadAlq),
+                });
+                if (SessionStore.handleUnauthorized(res.status, router)) return;
 
-            if (res.ok) {
-                setModalEditarVisible(false);
-                await cargarMiHistorial();
-                ResiAlert.success(
-                    'Pago Enviado a Validación',
-                    'Los cambios fueron guardados y el recibo se envió nuevamente a validación por el administrador.'
-                );
+                if (res.ok) {
+                    setModalEditarVisible(false);
+                    await cargarMiHistorial();
+                    ResiAlert.success(
+                        'Alquiler Actualizado',
+                        'El comprobante fue actualizado y enviado nuevamente al propietario.'
+                    );
+                } else {
+                    const err = await res.json().catch(() => null);
+                    ResiAlert.error('No se pudo actualizar', err?.message || 'Error actualizando el pago.');
+                }
             } else {
-                const errData = await res.json().catch(() => null);
-                ResiAlert.error(
-                    'No se pudo actualizar',
-                    errData?.message || 'El servidor rechazó la modificación del pago. Intenta nuevamente.'
-                );
+                const payload: Record<string, any> = {
+                    id: pagoEditando.id,
+                    idResidencial: pagoEditando.idResidencial || idResidencial,
+                    idPropietario: pagoEditando.idPropietario || idPropietarioBD,
+                    monto: montoNum,
+                    metodoPago: editMetodo,
+                    concepto: editConcepto.trim(),
+                    tipoCuenta: pagoEditando.tipoCuentaNorm || pagoEditando.tipoCuenta || 'MANTENIMIENTO',
+                    idCargoUnidad: pagoEditando.idCargoUnidad ?? null,
+                    estado: 'PENDIENTE_VALIDACION',
+                    fechaPago: pagoEditando.fechaPago || new Date().toISOString(),
+                };
+
+                if (base64Nuevo) {
+                    payload.comprobanteImg = base64Nuevo;
+                } else if (editVoucherUri === null && pagoEditando.comprobanteUrl) {
+                    payload.comprobanteUrl = '';
+                } else if (pagoEditando.comprobanteUrl) {
+                    payload.comprobanteUrl = pagoEditando.comprobanteUrl;
+                }
+
+                const res = await fetch(`${API_BASE}/pagos/${pagoEditando.id}`, {
+                    method: 'PUT',
+                    headers: SessionStore.getAuthHeaders(true),
+                    body: JSON.stringify(payload),
+                });
+
+                if (SessionStore.handleUnauthorized(res.status, router)) return;
+
+                if (res.ok) {
+                    setModalEditarVisible(false);
+                    await cargarMiHistorial();
+                    ResiAlert.success(
+                        'Pago Enviado a Validación',
+                        'Los cambios fueron guardados y el recibo se envió nuevamente a validación por el administrador.'
+                    );
+                } else {
+                    const errData = await res.json().catch(() => null);
+                    ResiAlert.error(
+                        'No se pudo actualizar',
+                        errData?.message || 'El servidor rechazó la modificación del pago. Intenta nuevamente.'
+                    );
+                }
             }
         } catch (error) {
             console.error('Error actualizando pago:', error);
-            ResiAlert.error(
-                'Error de Conexión',
-                'No pudimos conectar con el servidor al actualizar tu pago.'
-            );
+            ResiAlert.error('Error de Conexión', 'No pudimos conectar con el servidor al actualizar tu pago.');
         } finally {
             setGuardandoEdicion(false);
         }
     };
 
-    const eliminarMiPago = (pago: any) => {
-        if (String(pago.estado || '').toUpperCase() === 'APROBADO') {
+    const eliminarMiPago = (pago: any, esAlquiler = false) => {
+        if (!esAlquiler && String(pago.estado || '').toUpperCase() === 'APROBADO') {
             ResiAlert.info(
                 'Recibo Certificado',
                 'Este pago ya fue aprobado por la administración y no puede eliminarse.'
             );
             return;
         }
+        if (esAlquiler && esInquilino && String(pago.estado || '').toUpperCase() === 'APROBADO') {
+            ResiAlert.info(
+                'Recibo Aprobado',
+                'Este recibo de alquiler ya fue aprobado por el propietario.'
+            );
+            return;
+        }
+
         ResiAlert.confirm({
-            titulo: 'Eliminar Recibo de Pago',
-            mensaje: `¿Estás seguro de que deseas eliminar el recibo #${pago.id} por RD$ ${Number(pago.monto).toLocaleString('en-US', { minimumFractionDigits: 2 })}?`,
+            titulo: esAlquiler ? 'Eliminar Pago de Alquiler' : 'Eliminar Recibo de Pago',
+            mensaje: `¿Estás seguro de que deseas eliminar el recibo #${pago.id} por ${pago.moneda || 'RD$'} ${Number(pago.monto).toLocaleString('en-US', { minimumFractionDigits: 2 })}?`,
             textoConfirmar: 'Sí, Eliminar',
             peligro: true,
             onConfirm: async () => {
                 try {
-                    const res = await fetch(`${API_BASE}/pagos/${pago.id}`, {
+                    const url = esAlquiler
+                        ? `${API_BASE}/alquiler/pagos/${pago.id}`
+                        : `${API_BASE}/pagos/${pago.id}`;
+                    const res = await fetch(url, {
                         method: 'DELETE',
                         headers: SessionStore.getAuthHeaders(),
                     });
                     if (SessionStore.handleUnauthorized(res.status, router)) return;
                     if (res.ok) {
                         await cargarMiHistorial();
-                        ResiAlert.success(
-                            'Recibo Eliminado',
-                            `El recibo #${pago.id} fue eliminado correctamente de tu historial.`
-                        );
+                        ResiAlert.success('Recibo Eliminado', `El recibo #${pago.id} fue eliminado correctamente.`);
                     } else {
                         const errData = await res.json().catch(() => null);
-                        ResiAlert.error(
-                            'No se pudo eliminar',
-                            errData?.message || 'El servidor no permitió eliminar este registro de pago.'
-                        );
+                        ResiAlert.error('No se pudo eliminar', errData?.message || 'El servidor rechazó la eliminación.');
                     }
-                } catch (error) {
-                    console.error('Error eliminando pago:', error);
-                    ResiAlert.error(
-                        'Error de Conexión',
-                        'No se pudo conectar con el servidor al intentar eliminar el pago.'
-                    );
+                } catch {
+                    ResiAlert.error('Error de Conexión', 'No se pudo conectar con el servidor.');
                 }
             },
         });
     };
 
+    const actualizarEstadoAlquilerPropietario = async (
+        pago: any,
+        nuevoEstado: 'APROBADO' | 'RECHAZADO',
+        nota?: string
+    ) => {
+        setProcesandoAlq(true);
+        try {
+            const res = await fetch(`${API_BASE}/alquiler/pagos/${pago.id}`, {
+                method: 'PUT',
+                headers: SessionStore.getAuthHeaders(true),
+                body: JSON.stringify({
+                    estado: nuevoEstado,
+                    notaPropietario: nota || undefined,
+                }),
+            });
+            if (SessionStore.handleUnauthorized(res.status, router)) return;
+            if (res.ok) {
+                setModalRechazoAlq(null);
+                setMotivoRechazoAlq('');
+                await cargarMiHistorial();
+                ResiAlert.toast(
+                    nuevoEstado === 'APROBADO' ? 'Pago de alquiler aprobado ✓' : 'Comprobante de alquiler rechazado',
+                    nuevoEstado === 'APROBADO' ? 'SUCCESS' : 'INFO'
+                );
+            } else {
+                const err = await res.json().catch(() => null);
+                ResiAlert.error('Error', err?.message || 'No se pudo actualizar el pago de alquiler.');
+            }
+        } catch {
+            ResiAlert.error('Error de Conexión', 'No se pudo conectar con el servidor.');
+        } finally {
+            setProcesandoAlq(false);
+        }
+    };
+
+    // Filtros Residencial
     const filtrados = pagosBD.filter((v) => {
         const tipo = v.tipoCuentaNorm || resolverTipoCuenta(v);
         const cumpleCuenta = filtro === 'TODOS' ? true : tipo === filtro;
@@ -373,6 +476,27 @@ export default function MisPagosScreen() {
         return cumpleCuenta && cumpleBusqueda;
     });
 
+    // Filtros Alquiler Privado
+    const alquileresFiltrados = pagosAlquiler.filter((a) => {
+        if (filtroAlquiler !== 'TODOS' && String(a.estado || '').toUpperCase() !== filtroAlquiler) {
+            return false;
+        }
+        const texto = busquedaMes.toLowerCase();
+        if (!texto) return true;
+        return (
+            String(a.periodo || '').toLowerCase().includes(texto) ||
+            String(a.concepto || '').toLowerCase().includes(texto) ||
+            String(a.nombreInquilino || '').toLowerCase().includes(texto) ||
+            String(a.metodoPago || '').toLowerCase().includes(texto) ||
+            String(a.fechaPago || '').toLowerCase().includes(texto)
+        );
+    });
+
+    const alquileresPendientesCount = pagosAlquiler.filter((a) => a.estado === 'PENDIENTE_VALIDACION').length;
+    const totalAlquilerAprobado = pagosAlquiler
+        .filter((a) => a.estado === 'APROBADO')
+        .reduce((acc, a) => acc + (parseFloat(a.monto) || 0), 0);
+
     const sumaPagosMantAprobados = pagosBD
         .filter((v) => v.tipoCuentaNorm === 'MANTENIMIENTO' && v.estado === 'APROBADO')
         .reduce((acc, v) => acc + (parseFloat(v.monto) || 0), 0);
@@ -387,34 +511,41 @@ export default function MisPagosScreen() {
         .reduce((acc, v) => acc + (parseFloat(v.monto) || 0), 0);
     const totalAprobadoGas = Math.max(gasPagadoTablaBD, sumaPagosGasAprobados);
 
-    const descargarPDFConVouchers = async () => {
-        if (filtrados.length === 0) {
+    const descargarPDF = async () => {
+        const esAlq = vistaActiva === 'ALQUILER';
+        const lista = esAlq ? alquileresFiltrados : filtrados;
+
+        if (lista.length === 0) {
             ResiAlert.warning('Sin Recibos para Exportar', 'No tienes pagos registrados en el filtro actual.');
             return;
         }
 
-        const tarjetasHTML = filtrados
+        const tarjetasHTML = lista
             .map((v) => {
                 const uriImg = resolverUrlImagen(v.comprobanteUrl ?? v.comprobanteImg);
-                const tipoLabel =
-                    v.tipoCuentaNorm === 'EXTRAORDINARIO'
+                const tipoLabel = esAlq
+                    ? `ALQUILER • ${v.periodo || ''}`
+                    : v.tipoCuentaNorm === 'EXTRAORDINARIO'
                         ? 'SERVICIO / REPARACIÓN'
                         : v.tipoCuentaNorm === 'GAS'
                             ? 'GAS GLP'
                             : 'MANTENIMIENTO';
+                const moneda = esAlq ? v.moneda || monedaAlquiler : 'RD$';
+                const extraPersona = esAlq && v.nombreInquilino ? `<div style="font-size:11px; margin-top:4px;">Inquilino: ${v.nombreInquilino}</div>` : '';
                 return `
                 <div class="voucher-item">
                   <div class="v-header">
-                    <b>Recibo #${v.id} [${tipoLabel}] | Fecha: ${v.fechaPago?.split('T')[0] || 'Reciente'} | RD$ ${Number(v.monto).toFixed(2)}</b><br/>
+                    <b>Recibo #${v.id} [${tipoLabel}] | Fecha: ${v.fechaPago?.split('T')[0] || 'Reciente'} | ${moneda} ${Number(v.monto).toFixed(2)}</b><br/>
                     <span style="color: ${v.estado === 'APROBADO' ? '#16A34A' : '#DC2626'}; font-weight: bold;">
                         Estado: ${String(v.estado || '').replace('_', ' ')}
                     </span>
                   </div>
-                  <div class="bhd-card">
+                  <div class="bhd-card" style="background: ${esAlq ? '#F59E0B' : '#4ADE80'};">
                     <div class="black-tag">${v.concepto || 'Pago de Unidad'}</div>
                     <div class="bhd-inner">
-                      <div style="font-size:18px; font-weight:bold;">RD$ ${Number(v.monto).toFixed(2)}</div>
+                      <div style="font-size:18px; font-weight:bold;">${moneda} ${Number(v.monto).toFixed(2)}</div>
                       <div style="font-size:11px; margin-top:6px;">Método: ${v.metodoPago}</div>
+                      ${extraPersona}
                       ${uriImg ? `<img src="${uriImg}" style="max-width:100%; max-height:180px; margin-top:8px; border-radius:6px;" />` : ''}
                     </div>
                   </div>
@@ -422,26 +553,32 @@ export default function MisPagosScreen() {
             })
             .join('');
 
-        const resumenLinea = esInquilino
-            ? `<b>Servicios / Rep. Pagados:</b> RD$ ${totalAprobadoServicios.toFixed(2)} &nbsp;|&nbsp; <b>Gas GLP Pagado:</b> RD$ ${totalAprobadoGas.toFixed(2)}`
-            : `<b>Mantenimiento Aprobado:</b> RD$ ${totalAprobadoMant.toFixed(2)} &nbsp;|&nbsp; <b>Servicios / Rep.:</b> RD$ ${totalAprobadoServicios.toFixed(2)} &nbsp;|&nbsp; <b>Gas GLP:</b> RD$ ${totalAprobadoGas.toFixed(2)}`;
+        const tituloDoc = esAlq
+            ? `Historial Privado de Alquiler (Apto ${miAptoReal})`
+            : `Historial de Pagos del Residencial (Apto ${miAptoReal} - ${session?.nombre || 'Residente'})`;
 
-        const construirHTMLPagos = (incluirScriptPrint: boolean) => `
+        const resumenLinea = esAlq
+            ? `<b>Total Alquiler Aprobado:</b> ${monedaAlquiler} ${totalAlquilerAprobado.toFixed(2)} &nbsp;|&nbsp; <b>Propietario:</b> ${nombrePropietarioAlq || session?.nombre || ''} &nbsp;|&nbsp; <b>Documento privado entre Propietario e Inquilino</b>`
+            : esInquilino && !inquilinoPuedeMant
+                ? `<b>Servicios / Rep. Pagados:</b> RD$ ${totalAprobadoServicios.toFixed(2)} &nbsp;|&nbsp; <b>Gas GLP Pagado:</b> RD$ ${totalAprobadoGas.toFixed(2)}`
+                : `<b>Mantenimiento Aprobado:</b> RD$ ${totalAprobadoMant.toFixed(2)} &nbsp;|&nbsp; <b>Servicios / Rep.:</b> RD$ ${totalAprobadoServicios.toFixed(2)} &nbsp;|&nbsp; <b>Gas GLP:</b> RD$ ${totalAprobadoGas.toFixed(2)}`;
+
+        const construirHTML = (incluirScriptPrint: boolean) => `
           <html>
             <head>
               <meta charset="utf-8" />
-              <title>Estado de Cuenta - Apto ${miAptoReal}</title>
+              <title>${tituloDoc}</title>
               <style>
                 body { font-family: Arial, sans-serif; padding: 24px; color: #0F172A; }
                 .grid { display: flex; flex-wrap: wrap; gap: 16px; }
                 .voucher-item { width: 46%; border: 1px solid #ccc; padding: 10px; border-radius: 8px; page-break-inside: avoid; }
-                .bhd-card { background: #4ADE80; padding: 10px; border-radius: 8px; margin-top: 6px; }
+                .bhd-card { padding: 10px; border-radius: 8px; margin-top: 6px; }
                 .black-tag { background: #1E293B; color: #fff; padding: 6px; text-align: center; font-weight: bold; border-radius: 4px; }
                 .bhd-inner { background: #fff; padding: 10px; margin-top: 6px; text-align: center; border-radius: 6px; }
               </style>
             </head>
             <body>
-              <h2>Historial de Pagos (Apto ${miAptoReal} - ${session?.nombre || 'Residente'})</h2>
+              <h2>${tituloDoc}</h2>
               <p>${resumenLinea}</p>
               <div class="grid">${tarjetasHTML}</div>
               ${incluirScriptPrint ? '<script>window.onload = function() { window.print(); };</script>' : ''}
@@ -452,24 +589,22 @@ export default function MisPagosScreen() {
         if (Platform.OS === 'web' && typeof window !== 'undefined') {
             const Win = window.open('', '_blank');
             if (Win) {
-                Win.document.write(construirHTMLPagos(true));
+                Win.document.write(construirHTML(true));
                 Win.document.close();
             }
         } else {
             try {
-                const { uri } = await Print.printToFileAsync({
-                    html: construirHTMLPagos(false),
-                });
+                const { uri } = await Print.printToFileAsync({ html: construirHTML(false) });
                 if (await Sharing.isAvailableAsync()) {
                     await Sharing.shareAsync(uri, {
                         mimeType: 'application/pdf',
-                        dialogTitle: `Estado de Cuenta - Apto ${miAptoReal}`,
+                        dialogTitle: tituloDoc,
                     });
                 } else {
                     ResiAlert.success('PDF Generado', `Guardado en: ${uri}`);
                 }
             } catch (err) {
-                console.error('Error exportando PDF de pagos:', err);
+                console.error('Error exportando PDF:', err);
                 ResiAlert.error('Error', 'No se pudo generar el PDF de tus recibos en el celular.');
             }
         }
@@ -477,54 +612,117 @@ export default function MisPagosScreen() {
 
     const uriVisor = resolverUrlImagen(voucherEnVisor?.comprobanteUrl ?? voucherEnVisor?.comprobanteImg);
 
-    const opcionesFiltro = esInquilino
-        ? [
-            { id: 'TODOS', label: `Todos (${pagosBD.length})` },
-            { id: 'EXTRAORDINARIO', label: 'Servicios / Rep.' },
-            { id: 'GAS', label: 'Gas GLP' },
-        ]
-        : [
-            { id: 'TODOS', label: `Todos (${pagosBD.length})` },
-            { id: 'MANTENIMIENTO', label: 'Mantenimiento' },
-            { id: 'EXTRAORDINARIO', label: 'Servicios / Rep.' },
-            { id: 'GAS', label: 'Gas GLP' },
-        ];
+    const opcionesFiltroResidencial =
+        esInquilino && !inquilinoPuedeMant
+            ? [
+                { id: 'TODOS', label: `Todos (${pagosBD.length})` },
+                { id: 'EXTRAORDINARIO', label: 'Servicios / Rep.' },
+                { id: 'GAS', label: 'Gas GLP' },
+            ]
+            : [
+                { id: 'TODOS', label: `Todos (${pagosBD.length})` },
+                { id: 'MANTENIMIENTO', label: 'Mantenimiento' },
+                { id: 'EXTRAORDINARIO', label: 'Servicios / Rep.' },
+                { id: 'GAS', label: 'Gas GLP' },
+            ];
 
     return (
         <ScrollView style={[styles.container, { backgroundColor: colors.bg }]} contentContainerStyle={styles.content}>
+            {/* SELECTOR DE HISTORIAL: RESIDENCIAL VS ALQUILER PRIVADO */}
+            <View style={styles.mainSwitcher}>
+                <TouchableOpacity
+                    style={[
+                        styles.mainSwitchBtn,
+                        { backgroundColor: colors.card, borderColor: colors.border },
+                        vistaActiva === 'RESIDENCIAL' && { backgroundColor: colors.primary, borderColor: colors.primary },
+                    ]}
+                    onPress={() => setVistaActiva('RESIDENCIAL')}
+                >
+                    <Feather
+                        name="home"
+                        size={15}
+                        color={vistaActiva === 'RESIDENCIAL' ? '#FFFFFF' : colors.text}
+                    />
+                    <Text
+                        style={[
+                            styles.mainSwitchTxt,
+                            { color: vistaActiva === 'RESIDENCIAL' ? '#FFFFFF' : colors.text },
+                        ]}
+                    >
+                        Pagos del Residencial ({pagosBD.length})
+                    </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                    style={[
+                        styles.mainSwitchBtn,
+                        { backgroundColor: colors.card, borderColor: colors.border },
+                        vistaActiva === 'ALQUILER' && { backgroundColor: '#B45309', borderColor: '#B45309' },
+                    ]}
+                    onPress={() => setVistaActiva('ALQUILER')}
+                >
+                    <Feather
+                        name="key"
+                        size={15}
+                        color={vistaActiva === 'ALQUILER' ? '#FFFFFF' : amberAccent}
+                    />
+                    <Text
+                        style={[
+                            styles.mainSwitchTxt,
+                            { color: vistaActiva === 'ALQUILER' ? '#FFFFFF' : colors.text },
+                        ]}
+                    >
+                        Alquiler Privado ({pagosAlquiler.length})
+                        {alquileresPendientesCount > 0 ? ` • ${alquileresPendientesCount} ⏳` : ''}
+                    </Text>
+                </TouchableOpacity>
+            </View>
+
+            {/* BANNER DE RESUMEN Y EXPORTAR PDF */}
             <View
                 style={[
                     styles.headerBanner,
                     {
-                        backgroundColor: darkMode ? colors.card : '#2D3E4E',
-                        borderColor: colors.border,
+                        backgroundColor: vistaActiva === 'ALQUILER'
+                            ? darkMode ? colors.card : '#78350F'
+                            : darkMode ? colors.card : '#2D3E4E',
+                        borderColor: vistaActiva === 'ALQUILER' ? amberAccent : colors.border,
                         borderWidth: darkMode ? 1 : 0,
                     },
                 ]}
             >
                 <View style={{ flex: 1 }}>
                     <Text style={[styles.bannerTitle, { color: darkMode ? colors.text : '#FFFFFF' }]}>
-                        HISTORIAL DE PAGOS REPORTADOS (Apto {miAptoReal})
+                        {vistaActiva === 'ALQUILER'
+                            ? `HISTORIAL PRIVADO DE ALQUILER (Apto ${miAptoReal})`
+                            : `HISTORIAL DE PAGOS REPORTADOS (Apto ${miAptoReal})`}
                     </Text>
-                    <Text style={[styles.bannerMeta, { color: darkMode ? colors.subText : '#CBD5E1' }]}>
-                        {esInquilino
-                            ? `Inquilino: ${session?.nombre} • Servicios / Rep.: RD$ ${totalAprobadoServicios.toLocaleString('en-US', { minimumFractionDigits: 2 })} • Gas: RD$ ${totalAprobadoGas.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
-                            : `Propietario: ${session?.nombre} • Mant.: RD$ ${totalAprobadoMant.toLocaleString('en-US', { minimumFractionDigits: 2 })} • Servicios: RD$ ${totalAprobadoServicios.toLocaleString('en-US', { minimumFractionDigits: 2 })} • Gas: RD$ ${totalAprobadoGas.toLocaleString('en-US', { minimumFractionDigits: 2 })}`}
+                    <Text style={[styles.bannerMeta, { color: darkMode ? colors.subText : '#FDE68A' }]}>
+                        {vistaActiva === 'ALQUILER'
+                            ? `100% privado (no visible para Admin) • Total Aprobado: ${monedaAlquiler} ${totalAlquilerAprobado.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+                            : esInquilino && !inquilinoPuedeMant
+                                ? `Inquilino: ${session?.nombre} • Servicios / Rep.: RD$ ${totalAprobadoServicios.toLocaleString('en-US', { minimumFractionDigits: 2 })} • Gas: RD$ ${totalAprobadoGas.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+                                : `Titular: ${session?.nombre} • Mant.: RD$ ${totalAprobadoMant.toLocaleString('en-US', { minimumFractionDigits: 2 })} • Servicios: RD$ ${totalAprobadoServicios.toLocaleString('en-US', { minimumFractionDigits: 2 })} • Gas: RD$ ${totalAprobadoGas.toLocaleString('en-US', { minimumFractionDigits: 2 })}`}
                     </Text>
                 </View>
                 <TouchableOpacity
-                    style={[styles.pdfBtn, { backgroundColor: colors.primary }]}
-                    onPress={() => void descargarPDFConVouchers()}
+                    style={[styles.pdfBtn, { backgroundColor: vistaActiva === 'ALQUILER' ? '#B45309' : colors.primary }]}
+                    onPress={() => void descargarPDF()}
                 >
                     <Feather name="download" size={18} color="#FFFFFF" />
-                    <Text style={styles.pdfBtnText}>Descargar PDF ({filtrados.length})</Text>
+                    <Text style={styles.pdfBtnText}>
+                        Descargar PDF ({vistaActiva === 'ALQUILER' ? alquileresFiltrados.length : filtrados.length})
+                    </Text>
                 </TouchableOpacity>
             </View>
 
+            {/* BUSCADOR */}
             <View style={styles.inputsGrid}>
                 <View style={styles.inputCol}>
                     <Text style={[styles.label, { color: colors.text }]}>
-                        Buscar pago por Concepto, Tipo, Método o Fecha
+                        {vistaActiva === 'ALQUILER'
+                            ? 'Buscar pago de alquiler por Mes, Inquilino, Método o Fecha'
+                            : 'Buscar pago por Concepto, Tipo, Método o Fecha'}
                     </Text>
                     <View
                         style={[
@@ -535,7 +733,11 @@ export default function MisPagosScreen() {
                         <Feather name="search" size={16} color={colors.subText} />
                         <TextInput
                             style={[styles.searchInputDirect, { color: colors.text }]}
-                            placeholder="Ej: Motor, Octubre, Gas, Transferencia, 2026..."
+                            placeholder={
+                                vistaActiva === 'ALQUILER'
+                                    ? 'Ej: Diciembre, Carlos, Transferencia, 2026...'
+                                    : 'Ej: Motor, Octubre, Gas, Transferencia, 2026...'
+                            }
                             value={busquedaMes}
                             onChangeText={setBusquedaMes}
                             placeholderTextColor={colors.subText}
@@ -549,35 +751,241 @@ export default function MisPagosScreen() {
                 </View>
             </View>
 
-            <View style={styles.filterRow}>
-                {opcionesFiltro.map((f) => (
-                    <TouchableOpacity
-                        key={f.id}
-                        style={[
-                            styles.filterPill,
-                            { backgroundColor: colors.card, borderColor: colors.border },
-                            filtro === f.id && {
-                                backgroundColor: f.id === 'EXTRAORDINARIO' ? '#0F766E' : colors.primary,
-                                borderColor: f.id === 'EXTRAORDINARIO' ? '#0F766E' : colors.primary,
-                            },
-                        ]}
-                        onPress={() => setFiltro(f.id as any)}
-                    >
-                        <Text
+            {/* SUB-FILTROS */}
+            {vistaActiva === 'RESIDENCIAL' ? (
+                <View style={styles.filterRow}>
+                    {opcionesFiltroResidencial.map((f) => (
+                        <TouchableOpacity
+                            key={f.id}
                             style={[
-                                styles.filterPillText,
-                                { color: colors.text },
-                                filtro === f.id && { color: '#FFFFFF' },
+                                styles.filterPill,
+                                { backgroundColor: colors.card, borderColor: colors.border },
+                                filtro === f.id && {
+                                    backgroundColor: f.id === 'EXTRAORDINARIO' ? '#0F766E' : colors.primary,
+                                    borderColor: f.id === 'EXTRAORDINARIO' ? '#0F766E' : colors.primary,
+                                },
                             ]}
+                            onPress={() => setFiltro(f.id as any)}
                         >
-                            {f.label}
-                        </Text>
-                    </TouchableOpacity>
-                ))}
-            </View>
+                            <Text
+                                style={[
+                                    styles.filterPillText,
+                                    { color: colors.text },
+                                    filtro === f.id && { color: '#FFFFFF' },
+                                ]}
+                            >
+                                {f.label}
+                            </Text>
+                        </TouchableOpacity>
+                    ))}
+                </View>
+            ) : (
+                <View style={styles.filterRow}>
+                    {([
+                        { id: 'TODOS', label: `Todos (${pagosAlquiler.length})` },
+                        { id: 'PENDIENTE_VALIDACION', label: `Por Validar (${alquileresPendientesCount})` },
+                        { id: 'APROBADO', label: 'Aprobados' },
+                        { id: 'RECHAZADO', label: 'Rechazados' },
+                    ] as const).map((f) => (
+                        <TouchableOpacity
+                            key={f.id}
+                            style={[
+                                styles.filterPill,
+                                { backgroundColor: colors.card, borderColor: colors.border },
+                                filtroAlquiler === f.id && {
+                                    backgroundColor: '#B45309',
+                                    borderColor: '#B45309',
+                                },
+                            ]}
+                            onPress={() => setFiltroAlquiler(f.id)}
+                        >
+                            <Text
+                                style={[
+                                    styles.filterPillText,
+                                    { color: colors.text },
+                                    filtroAlquiler === f.id && { color: '#FFFFFF' },
+                                ]}
+                            >
+                                {f.label}
+                            </Text>
+                        </TouchableOpacity>
+                    ))}
+                </View>
+            )}
 
+            {/* LISTADO */}
             {cargando ? (
                 <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 20 }} />
+            ) : vistaActiva === 'ALQUILER' ? (
+                <View style={styles.vouchersGrid}>
+                    {alquileresFiltrados.length === 0 ? (
+                        <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                            <Feather name="key" size={28} color={amberAccent} />
+                            <Text style={{ color: colors.subText, fontWeight: '600', marginTop: 8, textAlign: 'center' }}>
+                                No hay recibos de alquiler en este filtro para el Apto {miAptoReal}.
+                            </Text>
+                        </View>
+                    ) : null}
+
+                    {alquileresFiltrados.map((a) => {
+                        const uriImg = resolverUrlImagen(a.comprobanteUrl);
+                        const esPendiente = a.estado === 'PENDIENTE_VALIDACION';
+                        const esAprobado = a.estado === 'APROBADO';
+
+                        return (
+                            <View
+                                key={a.id}
+                                style={[
+                                    styles.voucherWrapper,
+                                    { backgroundColor: colors.card, borderColor: colors.border },
+                                ]}
+                            >
+                                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                                    <View style={[styles.accountTag, { backgroundColor: '#B4530920' }]}>
+                                        <Text style={[styles.accountTagText, { color: amberAccent }]}>
+                                            🔑 ALQUILER • {String(a.periodo || '').toUpperCase()}
+                                        </Text>
+                                    </View>
+                                    <Text
+                                        style={[
+                                            styles.vApproved,
+                                            { color: colors.success },
+                                            esPendiente && { color: colors.warning },
+                                            a.estado === 'RECHAZADO' && { color: colors.danger },
+                                        ]}
+                                    >
+                                        {String(a.estado || '').replace('_', ' ')}
+                                    </Text>
+                                </View>
+
+                                <Text style={[styles.vMeta, { color: colors.subText, marginBottom: 2 }]}>
+                                    Recibo #{a.id} • {a.fechaPago?.split('T')[0]} • {a.nombreInquilino || 'Inquilino'}
+                                </Text>
+                                <Text style={[styles.vMeta, { color: colors.text, marginBottom: 8 }]}>
+                                    Monto: {a.moneda || monedaAlquiler} {Number(a.monto).toLocaleString('en-US', { minimumFractionDigits: 2 })} • {a.metodoPago}
+                                </Text>
+
+                                <TouchableOpacity
+                                    activeOpacity={0.85}
+                                    onPress={() => uriImg && setVoucherEnVisor(a)}
+                                    style={[
+                                        styles.bhdOuter,
+                                        { backgroundColor: darkMode ? '#78350F' : '#F59E0B' },
+                                        a.estado === 'RECHAZADO' && {
+                                            backgroundColor: darkMode ? colors.dangerBg : '#FCA5A5',
+                                        },
+                                        esAprobado && {
+                                            backgroundColor: darkMode ? '#166534' : '#4ADE80',
+                                        },
+                                    ]}
+                                >
+                                    <View style={styles.blackOverlayTag}>
+                                        <Text style={styles.blackOverlayText}>{a.concepto}</Text>
+                                    </View>
+                                    {uriImg ? (
+                                        <View style={[styles.bhdWhiteBox, { backgroundColor: colors.bg }]}>
+                                            <Image
+                                                source={{ uri: uriImg }}
+                                                style={{ width: '100%', height: 150 }}
+                                                resizeMode="contain"
+                                            />
+                                            <Text style={[styles.zoomHintText, { color: colors.primary }]}>
+                                                🔍 Toca para ver el voucher en pantalla completa
+                                            </Text>
+                                        </View>
+                                    ) : (
+                                        <View style={[styles.bhdWhiteBox, { backgroundColor: colors.bg }]}>
+                                            <Feather name="check-circle" size={34} color={esAprobado ? colors.success : amberAccent} />
+                                            <Text style={[styles.bhdAmount, { color: colors.text }]}>
+                                                {a.moneda || monedaAlquiler} {Number(a.monto).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                                            </Text>
+                                            <Text style={[styles.bhdLine, { color: colors.subText }]}>
+                                                Método: {a.metodoPago} • Sin imagen adjunta
+                                            </Text>
+                                        </View>
+                                    )}
+                                </TouchableOpacity>
+
+                                {a.notaPropietario ? (
+                                    <View style={{ marginTop: 8, padding: 8, borderRadius: 8, backgroundColor: colors.inputBg }}>
+                                        <Text style={{ fontSize: 11, color: colors.text }}>
+                                            <Text style={{ fontWeight: '800' }}>Nota del propietario: </Text>
+                                            {a.notaPropietario}
+                                        </Text>
+                                    </View>
+                                ) : null}
+
+                                {!esInquilino ? (
+                                    <View style={[styles.cardActionsRow, { borderTopColor: colors.inputBg }]}>
+                                        {esPendiente && (
+                                            <>
+                                                <TouchableOpacity
+                                                    style={[styles.editBtn, { backgroundColor: colors.success, borderColor: colors.success }]}
+                                                    disabled={procesandoAlq}
+                                                    onPress={() => void actualizarEstadoAlquilerPropietario(a, 'APROBADO')}
+                                                >
+                                                    <Feather name="check" size={14} color="#FFFFFF" />
+                                                    <Text style={[styles.editBtnText, { color: '#FFFFFF' }]}>Aprobar</Text>
+                                                </TouchableOpacity>
+                                                <TouchableOpacity
+                                                    style={[styles.deleteBtn, { backgroundColor: colors.danger, borderColor: colors.danger }]}
+                                                    disabled={procesandoAlq}
+                                                    onPress={() => {
+                                                        setModalRechazoAlq(a);
+                                                        setMotivoRechazoAlq('');
+                                                    }}
+                                                >
+                                                    <Feather name="x" size={14} color="#FFFFFF" />
+                                                    <Text style={[styles.deleteBtnText, { color: '#FFFFFF' }]}>Rechazar</Text>
+                                                </TouchableOpacity>
+                                            </>
+                                        )}
+                                        <TouchableOpacity
+                                            style={[
+                                                styles.deleteBtn,
+                                                {
+                                                    flex: esPendiente ? 0.5 : 1,
+                                                    backgroundColor: colors.dangerBg,
+                                                    borderColor: colors.dangerBg,
+                                                },
+                                            ]}
+                                            onPress={() => eliminarMiPago(a, true)}
+                                        >
+                                            <Feather name="trash-2" size={14} color={colors.danger} />
+                                            {!esPendiente && (
+                                                <Text style={[styles.deleteBtnText, { color: colors.danger }]}>Eliminar</Text>
+                                            )}
+                                        </TouchableOpacity>
+                                    </View>
+                                ) : !esAprobado ? (
+                                    <View style={[styles.cardActionsRow, { borderTopColor: colors.inputBg }]}>
+                                        <TouchableOpacity
+                                            style={[styles.editBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primarySoft }]}
+                                            onPress={() => abrirModalEditar(a, true)}
+                                        >
+                                            <Feather name="edit-2" size={14} color={colors.primary} />
+                                            <Text style={[styles.editBtnText, { color: colors.primary }]}>Modificar</Text>
+                                        </TouchableOpacity>
+                                        <TouchableOpacity
+                                            style={[styles.deleteBtn, { backgroundColor: colors.dangerBg, borderColor: colors.dangerBg }]}
+                                            onPress={() => eliminarMiPago(a, true)}
+                                        >
+                                            <Feather name="trash-2" size={14} color={colors.danger} />
+                                            <Text style={[styles.deleteBtnText, { color: colors.danger }]}>Eliminar</Text>
+                                        </TouchableOpacity>
+                                    </View>
+                                ) : (
+                                    <View style={[styles.certifiedRow, { borderTopColor: colors.inputBg }]}>
+                                        <Feather name="lock" size={13} color={colors.success} />
+                                        <Text style={[styles.certifiedText, { color: colors.success }]}>
+                                            Recibo de alquiler aprobado por el propietario
+                                        </Text>
+                                    </View>
+                                )}
+                            </View>
+                        );
+                    })}
+                </View>
             ) : (
                 <View style={styles.vouchersGrid}>
                     {filtrados.length === 0 ? (
@@ -705,7 +1113,7 @@ export default function MisPagosScreen() {
                                                     borderColor: colors.primarySoft,
                                                 },
                                             ]}
-                                            onPress={() => abrirModalEditar(v)}
+                                            onPress={() => abrirModalEditar(v, false)}
                                         >
                                             <Feather name="edit-2" size={14} color={colors.primary} />
                                             <Text style={[styles.editBtnText, { color: colors.primary }]}>
@@ -720,7 +1128,7 @@ export default function MisPagosScreen() {
                                                     borderColor: colors.dangerBg,
                                                 },
                                             ]}
-                                            onPress={() => eliminarMiPago(v)}
+                                            onPress={() => eliminarMiPago(v, false)}
                                         >
                                             <Feather name="trash-2" size={14} color={colors.danger} />
                                             <Text style={[styles.deleteBtnText, { color: colors.danger }]}>
@@ -744,6 +1152,71 @@ export default function MisPagosScreen() {
                 </View>
             )}
 
+            {/* MODAL RECHAZAR ALQUILER CON MOTIVO (PROPIETARIO) */}
+            <Modal
+                visible={modalRechazoAlq !== null}
+                transparent
+                animationType="fade"
+                onRequestClose={() => setModalRechazoAlq(null)}
+            >
+                <View
+                    style={[
+                        styles.modalBackdrop,
+                        { backgroundColor: darkMode ? 'rgba(0,0,0,0.8)' : 'rgba(15, 23, 42, 0.6)' },
+                    ]}
+                >
+                    <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1 }]}>
+                        <View style={styles.modalHeader}>
+                            <View style={{ flex: 1 }}>
+                                <Text style={[styles.modalTitle, { color: colors.text }]}>
+                                    Rechazar Alquiler ({modalRechazoAlq?.periodo})
+                                </Text>
+                                <Text style={[styles.modalSub, { color: colors.subText }]}>
+                                    Indica opcionalmente el motivo para que tu inquilino pueda corregirlo.
+                                </Text>
+                            </View>
+                            <TouchableOpacity onPress={() => setModalRechazoAlq(null)}>
+                                <Feather name="x" size={20} color={colors.subText} />
+                            </TouchableOpacity>
+                        </View>
+
+                        <Text style={[styles.label, { color: colors.text }]}>Motivo / Nota (Opcional)</Text>
+                        <TextInput
+                            style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                            value={motivoRechazoAlq}
+                            onChangeText={setMotivoRechazoAlq}
+                            placeholder="Ej: La imagen está borrosa o el monto no coincide"
+                            placeholderTextColor={colors.subText}
+                        />
+
+                        <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+                            <TouchableOpacity
+                                style={[styles.cancelModalBtn, { backgroundColor: colors.inputBg }]}
+                                onPress={() => setModalRechazoAlq(null)}
+                            >
+                                <Text style={[styles.cancelModalText, { color: colors.subText }]}>Cancelar</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={[styles.submitModalBtn, { backgroundColor: colors.danger }, procesandoAlq && { opacity: 0.7 }]}
+                                disabled={procesandoAlq}
+                                onPress={() =>
+                                    modalRechazoAlq &&
+                                    void actualizarEstadoAlquilerPropietario(
+                                        modalRechazoAlq,
+                                        'RECHAZADO',
+                                        motivoRechazoAlq.trim()
+                                    )
+                                }
+                            >
+                                <Text style={styles.submitModalText}>
+                                    {procesandoAlq ? 'Rechazando...' : 'Confirmar Rechazo'}
+                                </Text>
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
+
             {/* MODAL PARA MODIFICAR PAGO PENDIENTE / RECHAZADO */}
             <Modal
                 visible={modalEditarVisible}
@@ -766,16 +1239,28 @@ export default function MisPagosScreen() {
                         <View style={styles.modalHeader}>
                             <View style={{ flex: 1 }}>
                                 <Text style={[styles.modalTitle, { color: colors.text }]}>
-                                    Modificar Pago #{pagoEditando?.id}
+                                    Modificar {editandoEsAlquiler ? 'Alquiler' : 'Pago'} #{pagoEditando?.id}
                                 </Text>
                                 <Text style={[styles.modalSub, { color: colors.subText }]}>
-                                    Al guardar los cambios, el pago se enviará nuevamente a validación.
+                                    Al guardar los cambios, el comprobante se enviará nuevamente a validación.
                                 </Text>
                             </View>
                             <TouchableOpacity onPress={() => setModalEditarVisible(false)}>
                                 <Feather name="x" size={22} color={colors.subText} />
                             </TouchableOpacity>
                         </View>
+
+                        {editandoEsAlquiler && (
+                            <>
+                                <Text style={[styles.label, { color: colors.text }]}>Mes / Período</Text>
+                                <TextInput
+                                    style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                    value={editPeriodo}
+                                    onChangeText={setEditPeriodo}
+                                    placeholderTextColor={colors.subText}
+                                />
+                            </>
+                        )}
 
                         <Text style={[styles.label, { color: colors.text }]}>Método de Pago</Text>
                         <View style={styles.pillGroup}>
@@ -805,7 +1290,9 @@ export default function MisPagosScreen() {
                             ))}
                         </View>
 
-                        <Text style={[styles.label, { color: colors.text }]}>Monto Pagado (RD$)</Text>
+                        <Text style={[styles.label, { color: colors.text }]}>
+                            Monto Pagado ({editandoEsAlquiler ? pagoEditando?.moneda || monedaAlquiler : 'RD$'})
+                        </Text>
                         <TextInput
                             style={[
                                 styles.input,
@@ -913,7 +1400,8 @@ export default function MisPagosScreen() {
                         <View style={{ flex: 1, paddingRight: 10 }}>
                             <Text style={styles.lightboxTitle}>{voucherEnVisor?.concepto}</Text>
                             <Text style={styles.lightboxSub}>
-                                RD$ {Number(voucherEnVisor?.monto || 0).toLocaleString()} •{' '}
+                                {voucherEnVisor?.moneda || 'RD$'}{' '}
+                                {Number(voucherEnVisor?.monto || 0).toLocaleString()} •{' '}
                                 {voucherEnVisor?.metodoPago}
                             </Text>
                         </View>
@@ -937,6 +1425,9 @@ export default function MisPagosScreen() {
 const styles = StyleSheet.create({
     container: { flex: 1 },
     content: { padding: 24, paddingBottom: 48, gap: 18 },
+    mainSwitcher: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+    mainSwitchBtn: { flex: 1, minWidth: 160, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1 },
+    mainSwitchTxt: { fontSize: 12.5, fontWeight: '800' },
     headerBanner: { borderRadius: 16, padding: 22, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 14 },
     bannerTitle: { fontSize: 18, fontWeight: '800' },
     bannerMeta: { fontSize: 13, marginTop: 4, fontWeight: '600' },

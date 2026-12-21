@@ -2376,21 +2376,28 @@ export default function FinanzasScreen() {
                                         },
                                     ]}
                                 >
-                                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                                        <Text
-                                            style={{
-                                                fontSize: 11,
-                                                fontWeight: '900',
-                                                color: resumenSplit.cuadraExacto ? colors.success : colors.warning,
-                                            }}
-                                        >
-                                            {resumenSplit.cuadraExacto ? '✓ CUADRE EXACTO' : '⚠ FALTA CUADRAR EL TOTAL'}
-                                        </Text>
-                                        <Text style={{ fontSize: 13, fontWeight: '900', color: colors.text }}>
-                                            {formatRD(resumenSplit.sumaPartidas)}
-                                            {resumenSplit.tieneObjetivo ? ` / ${formatRD(resumenSplit.totalObjetivo)}` : ''}
-                                        </Text>
-                                    </View>
+                                    <Text
+                                        style={{
+                                            fontSize: 11,
+                                            fontWeight: '900',
+                                            color: resumenSplit.cuadraExacto ? colors.success : colors.warning,
+                                        }}
+                                    >
+                                        {resumenSplit.cuadraExacto ? '✓ CUADRE EXACTO' : '⚠ FALTA CUADRAR EL TOTAL'}
+                                    </Text>
+
+                                    <Text
+                                        style={{
+                                            fontSize: 15,
+                                            fontWeight: '900',
+                                            color: colors.text,
+                                            marginTop: 4,
+                                        }}
+                                    >
+                                        {formatRD(resumenSplit.sumaPartidas)}
+                                        {resumenSplit.tieneObjetivo ? ` / ${formatRD(resumenSplit.totalObjetivo)}` : ''}
+                                    </Text>
+
                                     {resumenSplit.tieneObjetivo && !resumenSplit.cuadraExacto && (
                                         <Text style={{ fontSize: 11, fontWeight: '700', color: colors.text, marginTop: 4 }}>
                                             {resumenSplit.diferencia > 0
@@ -2566,7 +2573,7 @@ export default function FinanzasScreen() {
                                     <Text style={[styles.uploadBtnText, { color: '#7C3AED' }]}>
                                         {splitVoucher
                                             ? 'Comprobante único listo (Cambiar imagen) ✓'
-                                            : 'Adjuntar Comprobante / Voucher Único (Opcional)'}
+                                            : 'Adjuntar Comprobante / Voucher Único'}
                                     </Text>
                                 </TouchableOpacity>
 
