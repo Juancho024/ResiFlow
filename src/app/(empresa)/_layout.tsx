@@ -109,6 +109,7 @@ export default function EmpresaLayout() {
     const [masterSession, setMasterSession] = useState<MasterSession | null>(() =>
         MasterSessionStore.getSession()
     );
+
     const [menuAbiertoMovil, setMenuAbiertoMovil] = useState(false);
 
     // Login Master
