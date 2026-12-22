@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
     View,
     Text,
@@ -7,298 +7,528 @@ import {
     TextInput,
     StyleSheet,
     Modal,
+    ActivityIndicator,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { EnterpriseStore, EmpleadoEmpresa } from './dashboard';
+import { useRouter } from 'expo-router';
+import { ResiAlert } from '../(auth)/login';
+import { MasterSessionStore } from './_layout';
 
-const JERARQUIA_ROLES: EmpleadoEmpresa['rolSistema'][] = [
-    'EMPLEADO_CAMPO',
-    'SUPERVISOR',
-    'ADMIN_RESIDENCIAL',
-    'MASTER_ADMIN',
-];
+const API_MASTER = 'https://www.jrtechnology.duckdns.org/resiflow-master/api/master';
+const ROLES = ['ADMIN', 'PROPIETARIO', 'INQUILINO', 'SEGURIDAD'] as const;
 
-const MODULOS_SISTEMA = ['App Campo', 'Reservas', 'Residenciales', 'Nómina', 'Finanzas', 'Auditoría'];
+interface ResidencialOption {
+    id: number;
+    nombre: string;
+}
 
-export default function ControlUsuario() {
-    const [empleados, setEmpleados] = useState<EmpleadoEmpresa[]>(EnterpriseStore.getEmpleados());
+interface UsuarioMasterItem {
+    id: number;
+    idResidencial: number;
+    nombreResidencial: string;
+    numApto: string;
+    nombre: string;
+    username: string;
+    telefono: string;
+    rol: string;
+    estado: string;
+}
+
+export default function ControlUsuarioScreen() {
+    const router = useRouter();
+    const [residenciales, setResidenciales] = useState<ResidencialOption[]>([]);
+    const [usuarios, setUsuarios] = useState<UsuarioMasterItem[]>([]);
+    const [cargando, setCargando] = useState(true);
+
+    // Filtros
+    const [filtroResId, setFiltroResId] = useState<number | null>(null);
+    const [filtroRol, setFiltroRol] = useState<string>('TODOS');
     const [busqueda, setBusqueda] = useState('');
 
-    // Modal para editar credenciales (Usuario, Contraseña y Rol)
+    // Modal Crear / Editar Usuario
     const [modalVisible, setModalVisible] = useState(false);
-    const [empEditando, setEmpEditando] = useState<EmpleadoEmpresa | null>(null);
-    const [editUsername, setEditUsername] = useState('');
-    const [editPassword, setEditPassword] = useState('');
-    const [editRolSistema, setEditRolSistema] = useState<EmpleadoEmpresa['rolSistema']>('EMPLEADO_CAMPO');
+    const [editando, setEditando] = useState<UsuarioMasterItem | null>(null);
+    const [guardando, setGuardando] = useState(false);
+    const [fResId, setFResId] = useState<number | null>(null);
+    const [fNombre, setFNombre] = useState('');
+    const [fUsername, setFUsername] = useState('');
+    const [fPassword, setFPassword] = useState('');
+    const [fApto, setFApto] = useState('ADMIN');
+    const [fTelefono, setFTelefono] = useState('');
+    const [fRol, setFRol] = useState<string>('ADMIN');
+    const [fEstado, setFEstado] = useState<string>('ACTIVO');
+
+    const cargarTodo = async (resId = filtroResId) => {
+        setCargando(true);
+        const headers = MasterSessionStore.getAuthHeaders();
+        try {
+            const query = resId ? `?idResidencial=${resId}` : '';
+            const [resR, resU] = await Promise.all([
+                fetch(`${API_MASTER}/residenciales`, { headers }),
+                fetch(`${API_MASTER}/usuarios${query}`, { headers }),
+            ]);
+
+            if (
+                MasterSessionStore.handleUnauthorized(resR.status) ||
+                MasterSessionStore.handleUnauthorized(resU.status)
+            ) {
+                return;
+            }
+
+            if (resR.ok) {
+                const rList = await resR.json();
+                setResidenciales(Array.isArray(rList) ? rList : []);
+            }
+            if (resU.ok) {
+                const uList = await resU.json();
+                setUsuarios(Array.isArray(uList) ? uList : []);
+            }
+        } catch {
+            ResiAlert.error('Error de Red', 'No se pudo sincronizar la lista global de usuarios.');
+        } finally {
+            setCargando(false);
+        }
+    };
 
     useEffect(() => {
-        return EnterpriseStore.subscribe(() => {
-            setEmpleados([...EnterpriseStore.getEmpleados()]);
-        });
-    }, []);
+        void cargarTodo(filtroResId);
+    }, [filtroResId]);
 
-    // Subir o bajar de rol en la jerarquía
-    const cambiarNivelRol = (emp: EmpleadoEmpresa, direccion: 'SUBIR' | 'BAJAR') => {
-        const idxActual = JERARQUIA_ROLES.indexOf(emp.rolSistema);
-        const nuevoIdx =
-            direccion === 'SUBIR'
-                ? Math.min(JERARQUIA_ROLES.length - 1, idxActual + 1)
-                : Math.max(0, idxActual - 1);
-
-        const nuevoRol = JERARQUIA_ROLES[nuevoIdx];
-        EnterpriseStore.actualizarEmpleado(emp.id, { rolSistema: nuevoRol });
-    };
-
-    // Activar o desactivar acceso a un módulo del sistema
-    const togglePermisoModulo = (emp: EmpleadoEmpresa, modulo: string) => {
-        const tienePermiso = emp.permisos.includes(modulo);
-        const nuevosPermisos = tienePermiso
-            ? emp.permisos.filter((m) => m !== modulo)
-            : [...emp.permisos, modulo];
-
-        EnterpriseStore.actualizarEmpleado(emp.id, { permisos: nuevosPermisos });
-    };
-
-    const abrirModalCredenciales = (emp: EmpleadoEmpresa) => {
-        setEmpEditando(emp);
-        setEditUsername(emp.username);
-        setEditPassword(emp.password || '');
-        setEditRolSistema(emp.rolSistema);
+    const abrirCrear = () => {
+        setEditando(null);
+        setFResId(filtroResId || residenciales[0]?.id || 1);
+        setFNombre('');
+        setFUsername('');
+        setFPassword('');
+        setFApto('ADMIN');
+        setFTelefono('');
+        setFRol('ADMIN');
+        setFEstado('ACTIVO');
         setModalVisible(true);
     };
 
-    const guardarCredenciales = () => {
-        if (!empEditando || !editUsername.trim()) return;
-        EnterpriseStore.actualizarEmpleado(empEditando.id, {
-            username: editUsername.trim(),
-            password: editPassword.trim() || empEditando.password,
-            rolSistema: editRolSistema,
-        });
-        setModalVisible(false);
+    const abrirEditar = (u: UsuarioMasterItem) => {
+        setEditando(u);
+        setFResId(u.idResidencial);
+        setFNombre(u.nombre || '');
+        setFUsername(u.username || '');
+        setFPassword('');
+        setFApto(u.numApto || '');
+        setFTelefono(u.telefono === 'Sin teléfono' ? '' : u.telefono || '');
+        setFRol(String(u.rol || 'PROPIETARIO').toUpperCase());
+        setFEstado(String(u.estado || 'ACTIVO').toUpperCase());
+        setModalVisible(true);
     };
 
-    const filtrados = empleados.filter(
-        (e) =>
-            e.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
-            e.username.toLowerCase().includes(busqueda.toLowerCase()) ||
-            e.rolSistema.toLowerCase().includes(busqueda.toLowerCase())
-    );
+    const guardarUsuario = async () => {
+        if (!fResId || !fNombre.trim() || !fUsername.trim()) {
+            ResiAlert.warning('Campos Obligatorios', 'Selecciona un residencial e ingresa nombre y usuario.');
+            return;
+        }
+        if (!editando && fPassword.trim().length < 4) {
+            ResiAlert.warning('Contraseña Requerida', 'Asigna una contraseña inicial de al menos 4 caracteres.');
+            return;
+        }
+
+        setGuardando(true);
+        try {
+            const payload: Record<string, any> = {
+                idResidencial: fResId,
+                nombre: fNombre.trim(),
+                username: fUsername.trim(),
+                numApto: fApto.trim() || (fRol === 'ADMIN' ? 'ADMIN' : 'A-1'),
+                telefono: fTelefono.trim() || 'Sin teléfono',
+                rol: fRol,
+                estado: fEstado,
+            };
+            if (fPassword.trim()) payload.password = fPassword.trim();
+
+            const url = editando ? `${API_MASTER}/usuarios/${editando.id}` : `${API_MASTER}/usuarios`;
+            const res = await fetch(url, {
+                method: editando ? 'PUT' : 'POST',
+                headers: MasterSessionStore.getAuthHeaders(true),
+                body: JSON.stringify(payload),
+            });
+            if (MasterSessionStore.handleUnauthorized(res.status)) return;
+
+            const data = await res.json().catch(() => null);
+            if (res.ok) {
+                setModalVisible(false);
+                await cargarTodo(filtroResId);
+                ResiAlert.success(
+                    editando ? 'Usuario Actualizado' : 'Usuario Creado',
+                    `@${fUsername.trim()} (${fRol}) se guardó correctamente.`
+                );
+            } else {
+                ResiAlert.error('Error', data?.message || 'No se pudo guardar el usuario.');
+            }
+        } catch {
+            ResiAlert.error('Error de Conexión', 'Problema de red al conectar con el servidor Master.');
+        } finally {
+            setGuardando(false);
+        }
+    };
+
+    const confirmarEliminarUsuario = (u: UsuarioMasterItem) => {
+        ResiAlert.confirm({
+            titulo: `¿Eliminar @${u.username}?`,
+            mensaje: `Se eliminará la cuenta de ${u.nombre} (${u.rol}) en ${u.nombreResidencial}. Esta acción es irreversible.`,
+            textoConfirmar: 'Sí, Eliminar',
+            peligro: true,
+            onConfirm: async () => {
+                try {
+                    const res = await fetch(`${API_MASTER}/usuarios/${u.id}`, {
+                        method: 'DELETE',
+                        headers: MasterSessionStore.getAuthHeaders(),
+                    });
+                    if (MasterSessionStore.handleUnauthorized(res.status)) return;
+                    if (res.ok) {
+                        await cargarTodo(filtroResId);
+                        ResiAlert.toast(`Usuario @${u.username} eliminado`, 'INFO');
+                    }
+                } catch {
+                    ResiAlert.error('Error', 'No se pudo eliminar el usuario.');
+                }
+            },
+        });
+    };
+
+    const filtrados = usuarios.filter((u) => {
+        if (filtroRol !== 'TODOS' && String(u.rol || '').toUpperCase() !== filtroRol) return false;
+        const q = busqueda.trim().toLowerCase();
+        if (!q) return true;
+        return (
+            String(u.nombre || '').toLowerCase().includes(q) ||
+            String(u.username || '').toLowerCase().includes(q) ||
+            String(u.numApto || '').toLowerCase().includes(q) ||
+            String(u.nombreResidencial || '').toLowerCase().includes(q) ||
+            String(u.telefono || '').toLowerCase().includes(q)
+        );
+    });
+
+    const colorRol = (rol: string) => {
+        const r = rol.toUpperCase();
+        if (r === 'ADMIN') return { bg: 'rgba(99,102,241,0.18)', txt: '#A5B4FC' };
+        if (r === 'INQUILINO') return { bg: 'rgba(245,158,11,0.18)', txt: '#FBBF24' };
+        if (r === 'SEGURIDAD') return { bg: 'rgba(20,184,166,0.18)', txt: '#2DD4BF' };
+        return { bg: 'rgba(56,189,248,0.16)', txt: '#38BDF8' };
+    };
 
     return (
         <ScrollView style={styles.container} contentContainerStyle={styles.content}>
             <View style={styles.headerRow}>
-                <View>
-                    <Text style={styles.pageTitle}>Matriz de Control de Usuarios y Accesos (RBAC)</Text>
-                    <Text style={styles.pageSub}>
-                        Sube o baja de rango a tus empleados, habilita módulos del sistema y cambia usuarios o contraseñas
+                <View style={{ flex: 1, minWidth: 240 }}>
+                    <Text style={styles.kicker}>DIRECTORIO GLOBAL</Text>
+                    <Text style={styles.title}>Control de Usuarios ({filtrados.length})</Text>
+                    <Text style={styles.subtitle}>
+                        Crea, edita, resetea contraseñas o audita cualquier usuario registrado en los residenciales.
                     </Text>
                 </View>
+                <TouchableOpacity style={styles.primaryBtn} onPress={abrirCrear}>
+                    <Feather name="user-plus" size={16} color="#FFFFFF" />
+                    <Text style={styles.primaryBtnTxt}>Crear Usuario</Text>
+                </TouchableOpacity>
             </View>
 
-            {/* BUSCADOR */}
-            <View style={styles.searchBar}>
-                <Feather name="search" size={18} color="#94A3B8" />
-                <TextInput
-                    style={styles.searchInput}
-                    placeholder="Filtrar por empleado, usuario (@login) o nivel de acceso..."
-                    placeholderTextColor="#94A3B8"
-                    value={busqueda}
-                    onChangeText={setBusqueda}
-                />
-            </View>
-
-            {/* TABLA CORPORATIVA DE EMPLEADOS Y PERMISOS */}
-            <View style={styles.tableCard}>
-                <ScrollView horizontal showsHorizontalScrollIndicator={true}>
-                    <View style={{ minWidth: 980 }}>
-                        {/* ENCABEZADO DE LA TABLA */}
-                        <View style={styles.tableHeader}>
-                            <Text style={[styles.th, { width: 220 }]}>EMPLEADO / CREDENCIAL</Text>
-                            <Text style={[styles.th, { width: 220 }]}>NIVEL DE ROL (SUBIR / BAJAR)</Text>
-                            <Text style={[styles.th, { width: 340 }]}>ACCESO A MÓDULOS DEL SISTEMA</Text>
-                            <Text style={[styles.th, { width: 100, textAlign: 'center' }]}>ESTADO</Text>
-                            <Text style={[styles.th, { width: 120, textAlign: 'right' }]}>SEGURIDAD</Text>
-                        </View>
-
-                        {/* FILAS DE EMPLEADOS */}
-                        {filtrados.map((emp, idx) => (
-                            <View
-                                key={emp.id}
-                                style={[
-                                    styles.tableRow,
-                                    idx % 2 === 1 && { backgroundColor: '#F8FAFC' },
-                                ]}
-                            >
-                                {/* 1. Empleado y Usuario */}
-                                <View style={{ width: 220, paddingRight: 10 }}>
-                                    <Text style={styles.empName}>{emp.nombre}</Text>
-                                    <Text style={styles.empUser}>
-                                        @{emp.username} • {emp.rol}
-                                    </Text>
-                                </View>
-
-                                {/* 2. Rol + Botones Subir / Bajar */}
-                                <View style={{ width: 220, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                                    <View style={styles.roleBadge}>
-                                        <Text style={styles.roleBadgeText}>{emp.rolSistema}</Text>
-                                    </View>
-                                    <TouchableOpacity
-                                        style={styles.rankBtn}
-                                        onPress={() => cambiarNivelRol(emp, 'SUBIR')}
-                                    >
-                                        <Feather name="arrow-up" size={14} color="#15803D" />
-                                    </TouchableOpacity>
-                                    <TouchableOpacity
-                                        style={styles.rankBtn}
-                                        onPress={() => cambiarNivelRol(emp, 'BAJAR')}
-                                    >
-                                        <Feather name="arrow-down" size={14} color="#DC2626" />
-                                    </TouchableOpacity>
-                                </View>
-
-                                {/* 3. Permisos de Módulos (Interactivos) */}
-                                <View
-                                    style={{
-                                        width: 340,
-                                        flexDirection: 'row',
-                                        flexWrap: 'wrap',
-                                        gap: 6,
-                                        paddingRight: 10,
-                                    }}
-                                >
-                                    {MODULOS_SISTEMA.map((mod) => {
-                                        const activo = emp.permisos.includes(mod);
-                                        return (
-                                            <TouchableOpacity
-                                                key={mod}
-                                                style={[
-                                                    styles.permChip,
-                                                    activo ? styles.permChipActive : styles.permChipInactive,
-                                                ]}
-                                                onPress={() => togglePermisoModulo(emp, mod)}
-                                            >
-                                                <Text
-                                                    style={[
-                                                        styles.permChipTxt,
-                                                        activo ? { color: '#1E40AF' } : { color: '#94A3B8' },
-                                                    ]}
-                                                >
-                                                    {activo ? '✓ ' : '+ '}
-                                                    {mod}
-                                                </Text>
-                                            </TouchableOpacity>
-                                        );
-                                    })}
-                                </View>
-
-                                {/* 4. Estado Activo / Suspendido */}
-                                <View style={{ width: 100, alignItems: 'center' }}>
-                                    <TouchableOpacity
-                                        style={[
-                                            styles.statePill,
-                                            !emp.activoSistema && { backgroundColor: '#FEE2E2' },
-                                        ]}
-                                        onPress={() =>
-                                            EnterpriseStore.actualizarEmpleado(emp.id, {
-                                                activoSistema: !emp.activoSistema,
-                                            })
-                                        }
-                                    >
-                                        <Text
-                                            style={{
-                                                fontSize: 10,
-                                                fontWeight: '800',
-                                                color: emp.activoSistema ? '#15803D' : '#DC2626',
-                                            }}
-                                        >
-                                            {emp.activoSistema ? 'ACTIVO' : 'SUSPENDIDO'}
-                                        </Text>
-                                    </TouchableOpacity>
-                                </View>
-
-                                {/* 5. Botón Cambiar Usuario / Clave */}
-                                <View style={{ width: 120, alignItems: 'flex-end' }}>
-                                    <TouchableOpacity
-                                        style={styles.credBtn}
-                                        onPress={() => abrirModalCredenciales(emp)}
-                                    >
-                                        <Feather name="key" size={13} color="#FFFFFF" />
-                                        <Text style={styles.credBtnText}>Clave / Rol</Text>
-                                    </TouchableOpacity>
-                                </View>
-                            </View>
-                        ))}
-                    </View>
+            <View style={styles.filterBlock}>
+                <Text style={styles.filterLabel}>Filtrar por Residencial:</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                    <TouchableOpacity
+                        style={[styles.pill, filtroResId === null && styles.pillActive]}
+                        onPress={() => setFiltroResId(null)}
+                    >
+                        <Text style={[styles.pillTxt, filtroResId === null && { color: '#FFFFFF' }]}>
+                            Todos los Residenciales
+                        </Text>
+                    </TouchableOpacity>
+                    {residenciales.map((r) => (
+                        <TouchableOpacity
+                            key={r.id}
+                            style={[styles.pill, filtroResId === r.id && styles.pillActive]}
+                            onPress={() => setFiltroResId(r.id)}
+                        >
+                            <Text style={[styles.pillTxt, filtroResId === r.id && { color: '#FFFFFF' }]}>
+                                #{r.id} · {r.nombre}
+                            </Text>
+                        </TouchableOpacity>
+                    ))}
                 </ScrollView>
             </View>
 
-            {/* MODAL PARA CAMBIAR USUARIO, CONTRASEÑA O ROL */}
-            <Modal
-                visible={modalVisible}
-                transparent
-                animationType="fade"
-                onRequestClose={() => setModalVisible(false)}
-            >
+            <View style={styles.searchRow}>
+                <View style={styles.searchBar}>
+                    <Feather name="search" size={16} color="#64748B" />
+                    <TextInput
+                        style={styles.searchInput}
+                        placeholder="Buscar por nombre, @usuario, apto, teléfono o residencial..."
+                        placeholderTextColor="#64748B"
+                        value={busqueda}
+                        onChangeText={setBusqueda}
+                    />
+                    {busqueda.length > 0 && (
+                        <TouchableOpacity onPress={() => setBusqueda('')}>
+                            <Feather name="x-circle" size={16} color="#64748B" />
+                        </TouchableOpacity>
+                    )}
+                </View>
+                <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                    {['TODOS', ...ROLES].map((rol) => (
+                        <TouchableOpacity
+                            key={rol}
+                            style={[styles.pill, filtroRol === rol && styles.pillActive]}
+                            onPress={() => setFiltroRol(rol)}
+                        >
+                            <Text style={[styles.pillTxt, filtroRol === rol && { color: '#FFFFFF' }]}>{rol}</Text>
+                        </TouchableOpacity>
+                    ))}
+                </View>
+            </View>
+
+            {cargando ? (
+                <ActivityIndicator size="large" color="#6366F1" style={{ marginTop: 40 }} />
+            ) : (
+                <View style={styles.tableCard}>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={true}>
+                        <View style={{ minWidth: 980, width: '100%' }}>
+                            <View style={styles.thRow}>
+                                <Text style={[styles.th, { width: 220 }]}>USUARIO</Text>
+                                <Text style={[styles.th, { width: 210 }]}>RESIDENCIAL / APTO</Text>
+                                <Text style={[styles.th, { width: 120 }]}>ROL</Text>
+                                <Text style={[styles.th, { width: 130 }]}>TELÉFONO</Text>
+                                <Text style={[styles.th, { width: 100 }]}>ESTADO</Text>
+                                <Text style={[styles.th, { flex: 1, textAlign: 'right' }]}>ACCIONES</Text>
+                            </View>
+
+                            {filtrados.length === 0 ? (
+                                <Text style={styles.emptyTxt}>No se encontraron usuarios con esos filtros.</Text>
+                            ) : (
+                                filtrados.map((u) => {
+                                    const cr = colorRol(u.rol);
+                                    const activo = String(u.estado || 'ACTIVO').toUpperCase() === 'ACTIVO';
+                                    const puedeAuditar = u.rol === 'ADMIN' || u.rol === 'PROPIETARIO' || u.rol === 'INQUILINO';
+
+                                    return (
+                                        <View key={u.id} style={styles.trRow}>
+                                            <View style={{ width: 220, paddingRight: 10 }}>
+                                                <Text style={styles.tdBold} numberOfLines={1}>{u.nombre}</Text>
+                                                <Text style={styles.tdUser} numberOfLines={1}>@{u.username}</Text>
+                                            </View>
+
+                                            <View style={{ width: 210, paddingRight: 10 }}>
+                                                <Text style={styles.td} numberOfLines={1}>{u.nombreResidencial}</Text>
+                                                <Text style={styles.tdSub}>Unidad: {u.numApto || 'N/A'}</Text>
+                                            </View>
+
+                                            <View style={{ width: 120 }}>
+                                                <View style={[styles.badge, { backgroundColor: cr.bg }]}>
+                                                    <Text style={[styles.badgeTxt, { color: cr.txt }]}>{u.rol}</Text>
+                                                </View>
+                                            </View>
+
+                                            <Text style={[styles.td, { width: 130 }]} numberOfLines={1}>
+                                                {u.telefono || 'Sin teléfono'}
+                                            </Text>
+
+                                            <View style={{ width: 100 }}>
+                                                <View
+                                                    style={[
+                                                        styles.badge,
+                                                        {
+                                                            backgroundColor: activo
+                                                                ? 'rgba(16,185,129,0.14)'
+                                                                : 'rgba(239,68,68,0.16)',
+                                                        },
+                                                    ]}
+                                                >
+                                                    <Text
+                                                        style={[
+                                                            styles.badgeTxt,
+                                                            { color: activo ? '#34D399' : '#F87171' },
+                                                        ]}
+                                                    >
+                                                        {u.estado || 'ACTIVO'}
+                                                    </Text>
+                                                </View>
+                                            </View>
+
+                                            <View style={styles.rowActions}>
+                                                {puedeAuditar && (
+                                                    <TouchableOpacity
+                                                        style={styles.impersonateBtn}
+                                                        onPress={() =>
+                                                            router.push(
+                                                                `/(empresa)/ModoAuditoria?idResidencial=${u.idResidencial}&idUsuario=${u.id}&modo=${u.rol}` as any
+                                                            )
+                                                        }
+                                                    >
+                                                        <Feather name="monitor" size={13} color="#FFFFFF" />
+                                                        <Text style={styles.impersonateTxt}>Ver Portal</Text>
+                                                    </TouchableOpacity>
+                                                )}
+                                                <TouchableOpacity style={styles.iconBtn} onPress={() => abrirEditar(u)}>
+                                                    <Feather name="edit-2" size={14} color="#CBD5E1" />
+                                                </TouchableOpacity>
+                                                <TouchableOpacity
+                                                    style={[styles.iconBtn, { borderColor: 'rgba(239,68,68,0.35)' }]}
+                                                    onPress={() => confirmarEliminarUsuario(u)}
+                                                >
+                                                    <Feather name="trash-2" size={14} color="#F87171" />
+                                                </TouchableOpacity>
+                                            </View>
+                                        </View>
+                                    );
+                                })
+                            )}
+                        </View>
+                    </ScrollView>
+                </View>
+            )}
+
+            {/* MODAL CREAR / EDITAR USUARIO */}
+            <Modal visible={modalVisible} transparent animationType="fade" onRequestClose={() => setModalVisible(false)}>
                 <View style={styles.backdrop}>
                     <View style={styles.modalCard}>
                         <View style={styles.modalHeader}>
                             <View>
-                                <Text style={styles.modalTitle}>Credenciales y Rol de Acceso</Text>
-                                <Text style={styles.modalSub}>{empEditando?.nombre}</Text>
+                                <Text style={styles.modalTitle}>
+                                    {editando ? `Editar @${editando.username}` : 'Crear Usuario en Residencial'}
+                                </Text>
+                                <Text style={styles.modalSub}>
+                                    {editando
+                                        ? 'Cambia rol, estado o resetea contraseña'
+                                        : 'Si creas un PROPIETARIO se crea su ficha de apartamento automáticamente'}
+                                </Text>
                             </View>
                             <TouchableOpacity onPress={() => setModalVisible(false)}>
-                                <Feather name="x" size={20} color="#64748B" />
+                                <Feather name="x" size={20} color="#94A3B8" />
                             </TouchableOpacity>
                         </View>
 
-                        <Text style={styles.label}>Nombre de Usuario (Login)</Text>
-                        <TextInput
-                            style={styles.input}
-                            value={editUsername}
-                            onChangeText={setEditUsername}
-                            autoCapitalize="none"
-                        />
-
-                        <Text style={styles.label}>Nueva Contraseña</Text>
-                        <TextInput
-                            style={styles.input}
-                            value={editPassword}
-                            onChangeText={setEditPassword}
-                            placeholder="Escribe la nueva contraseña..."
-                        />
-
-                        <Text style={styles.label}>Rol en el Sistema</Text>
-                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
-                            {JERARQUIA_ROLES.map((r) => (
-                                <TouchableOpacity
-                                    key={r}
-                                    style={[
-                                        styles.roleSelectPill,
-                                        editRolSistema === r && styles.roleSelectPillActive,
-                                    ]}
-                                    onPress={() => setEditRolSistema(r)}
-                                >
-                                    <Text
-                                        style={[
-                                            styles.roleSelectTxt,
-                                            editRolSistema === r && { color: '#FFFFFF' },
-                                        ]}
+                        <ScrollView showsVerticalScrollIndicator={false}>
+                            <Text style={styles.label}>Residencial *</Text>
+                            <View style={styles.chipsWrap}>
+                                {residenciales.map((r) => (
+                                    <TouchableOpacity
+                                        key={r.id}
+                                        style={[styles.chip, fResId === r.id && styles.chipActive]}
+                                        onPress={() => setFResId(r.id)}
                                     >
-                                        {r}
-                                    </Text>
-                                </TouchableOpacity>
-                            ))}
-                        </View>
+                                        <Text style={[styles.chipTxt, fResId === r.id && { color: '#FFFFFF' }]}>
+                                            #{r.id} · {r.nombre}
+                                        </Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
 
-                        <View style={{ flexDirection: 'row', gap: 10 }}>
-                            <TouchableOpacity
-                                style={styles.cancelBtn}
-                                onPress={() => setModalVisible(false)}
-                            >
-                                <Text style={styles.cancelBtnTxt}>Cancelar</Text>
+                            <Text style={styles.label}>Rol *</Text>
+                            <View style={styles.chipsWrap}>
+                                {ROLES.map((r) => (
+                                    <TouchableOpacity
+                                        key={r}
+                                        style={[styles.chip, fRol === r && styles.chipActive]}
+                                        onPress={() => {
+                                            setFRol(r);
+                                            if (r === 'ADMIN' && !editando) setFApto('ADMIN');
+                                            if (r !== 'ADMIN' && fApto === 'ADMIN') setFApto('A-1');
+                                        }}
+                                    >
+                                        <Text style={[styles.chipTxt, fRol === r && { color: '#FFFFFF' }]}>{r}</Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
+
+                            <View style={styles.row2}>
+                                <View style={{ flex: 1.3 }}>
+                                    <Text style={styles.label}>Nombre Completo *</Text>
+                                    <TextInput
+                                        style={styles.input}
+                                        placeholder="Ej: María Gómez"
+                                        placeholderTextColor="#64748B"
+                                        value={fNombre}
+                                        onChangeText={setFNombre}
+                                    />
+                                </View>
+                                <View style={{ flex: 0.7 }}>
+                                    <Text style={styles.label}>Apto / Unidad</Text>
+                                    <TextInput
+                                        style={styles.input}
+                                        placeholder="A-1"
+                                        placeholderTextColor="#64748B"
+                                        autoCapitalize="characters"
+                                        value={fApto}
+                                        onChangeText={setFApto}
+                                    />
+                                </View>
+                            </View>
+
+                            <View style={styles.row2}>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.label}>Usuario (Login) *</Text>
+                                    <TextInput
+                                        style={styles.input}
+                                        placeholder="ej: maria_a1"
+                                        placeholderTextColor="#64748B"
+                                        autoCapitalize="none"
+                                        value={fUsername}
+                                        onChangeText={setFUsername}
+                                    />
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.label}>Teléfono</Text>
+                                    <TextInput
+                                        style={styles.input}
+                                        placeholder="809-000-0000"
+                                        placeholderTextColor="#64748B"
+                                        value={fTelefono}
+                                        onChangeText={setFTelefono}
+                                    />
+                                </View>
+                            </View>
+
+                            <Text style={styles.label}>
+                                Contraseña {editando ? '(Vacío = mantener actual)' : '*'}
+                            </Text>
+                            <TextInput
+                                style={styles.input}
+                                placeholder={editando ? 'Nueva contraseña opcional' : 'Mínimo 4 caracteres'}
+                                placeholderTextColor="#64748B"
+                                autoCapitalize="none"
+                                value={fPassword}
+                                onChangeText={setFPassword}
+                            />
+
+                            {editando && (
+                                <>
+                                    <Text style={styles.label}>Estado de la Cuenta</Text>
+                                    <View style={styles.chipsWrap}>
+                                        {(['ACTIVO', 'INACTIVO', 'SUSPENDIDO'] as const).map((est) => (
+                                            <TouchableOpacity
+                                                key={est}
+                                                style={[styles.chip, fEstado === est && styles.chipActive]}
+                                                onPress={() => setFEstado(est)}
+                                            >
+                                                <Text style={[styles.chipTxt, fEstado === est && { color: '#FFFFFF' }]}>
+                                                    {est}
+                                                </Text>
+                                            </TouchableOpacity>
+                                        ))}
+                                    </View>
+                                </>
+                            )}
+                        </ScrollView>
+
+                        <View style={styles.modalFooter}>
+                            <TouchableOpacity style={styles.cancelBtn} onPress={() => setModalVisible(false)}>
+                                <Text style={styles.cancelTxt}>Cancelar</Text>
                             </TouchableOpacity>
-                            <TouchableOpacity style={styles.saveBtn} onPress={guardarCredenciales}>
-                                <Text style={styles.saveBtnTxt}>Actualizar Credenciales</Text>
+                            <TouchableOpacity
+                                style={[styles.saveBtn, guardando && { opacity: 0.7 }]}
+                                disabled={guardando}
+                                onPress={() => void guardarUsuario()}
+                            >
+                                <Text style={styles.saveTxt}>
+                                    {guardando ? 'Guardando...' : editando ? 'Guardar Cambios' : 'Crear Usuario'}
+                                </Text>
                             </TouchableOpacity>
                         </View>
                     </View>
@@ -309,148 +539,150 @@ export default function ControlUsuario() {
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#F8FAFC' },
-    content: { padding: 24, paddingBottom: 48, gap: 16 },
-    headerRow: { marginBottom: 4 },
-    pageTitle: { fontSize: 24, fontWeight: '800', color: '#0F172A' },
-    pageSub: { fontSize: 13, color: '#64748B', marginTop: 2 },
+    container: { flex: 1, backgroundColor: '#0B0E14' },
+    content: { padding: 26, paddingBottom: 60, maxWidth: 1380, width: '100%', alignSelf: 'center', gap: 16 },
+    headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 },
+    kicker: { color: '#38BDF8', fontSize: 11, fontWeight: '800', letterSpacing: 1, marginBottom: 4 },
+    title: { color: '#F8FAFC', fontSize: 26, fontWeight: '900' },
+    subtitle: { color: '#94A3B8', fontSize: 13, marginTop: 3 },
+    primaryBtn: {
+        backgroundColor: '#4F46E5',
+        paddingHorizontal: 16,
+        paddingVertical: 11,
+        borderRadius: 11,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+    },
+    primaryBtnTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+    filterBlock: { gap: 8 },
+    filterLabel: { color: '#94A3B8', fontSize: 11.5, fontWeight: '800' },
+    pill: {
+        paddingHorizontal: 13,
+        paddingVertical: 8,
+        borderRadius: 999,
+        backgroundColor: '#121722',
+        borderWidth: 1,
+        borderColor: '#1E293B',
+    },
+    pillActive: { backgroundColor: '#4F46E5', borderColor: '#4F46E5' },
+    pillTxt: { color: '#94A3B8', fontSize: 12, fontWeight: '700' },
+    searchRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center' },
     searchBar: {
+        flex: 1,
+        minWidth: 260,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 10,
-        backgroundColor: '#FFFFFF',
-        borderRadius: 12,
+        backgroundColor: '#121722',
         borderWidth: 1,
-        borderColor: '#CBD5E1',
-        paddingHorizontal: 14,
+        borderColor: '#1E293B',
+        borderRadius: 12,
         height: 44,
+        paddingHorizontal: 14,
     },
-    searchInput: { flex: 1, height: '100%', fontSize: 13, color: '#0F172A', outlineStyle: 'none' } as any,
+    searchInput: { flex: 1, height: '100%', color: '#F8FAFC', fontSize: 13, outlineStyle: 'none' } as any,
     tableCard: {
-        backgroundColor: '#FFFFFF',
+        backgroundColor: '#121722',
+        borderWidth: 1,
+        borderColor: '#1E293B',
         borderRadius: 18,
         padding: 16,
-        borderWidth: 1,
-        borderColor: '#E2E8F0',
     },
-    tableHeader: {
+    thRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#F1F5F9',
-        paddingVertical: 10,
+        backgroundColor: '#0B1120',
+        paddingVertical: 11,
         paddingHorizontal: 12,
-        borderRadius: 8,
-        marginBottom: 6,
+        borderRadius: 10,
+        marginBottom: 4,
     },
-    th: { fontSize: 10, fontWeight: '800', color: '#475569', letterSpacing: 0.4 },
-    tableRow: {
+    th: { color: '#64748B', fontSize: 10.5, fontWeight: '800', letterSpacing: 0.5 },
+    trRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingVertical: 14,
+        paddingVertical: 13,
         paddingHorizontal: 12,
         borderBottomWidth: 1,
-        borderBottomColor: '#F1F5F9',
+        borderBottomColor: '#1E293B',
     },
-    empName: { fontSize: 14, fontWeight: '800', color: '#0F172A' },
-    empUser: { fontSize: 12, color: '#3B38F6', fontWeight: '700', marginTop: 2 },
-    roleBadge: {
-        backgroundColor: '#0F172A',
-        paddingHorizontal: 10,
-        paddingVertical: 5,
-        borderRadius: 6,
-    },
-    roleBadgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
-    rankBtn: {
-        width: 28,
-        height: 28,
-        borderRadius: 6,
-        backgroundColor: '#F1F5F9',
-        borderWidth: 1,
-        borderColor: '#E2E8F0',
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    permChip: {
-        paddingHorizontal: 8,
-        paddingVertical: 4,
-        borderRadius: 6,
-        borderWidth: 1,
-    },
-    permChipActive: { backgroundColor: '#EEF2FF', borderColor: '#C7D2FE' },
-    permChipInactive: { backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' },
-    permChipTxt: { fontSize: 10, fontWeight: '800' },
-    statePill: {
-        backgroundColor: '#DCFCE7',
-        paddingHorizontal: 10,
-        paddingVertical: 5,
-        borderRadius: 8,
-    },
-    credBtn: {
-        backgroundColor: '#3B38F6',
-        paddingHorizontal: 12,
-        paddingVertical: 8,
+    tdBold: { color: '#F8FAFC', fontSize: 13.5, fontWeight: '800' },
+    tdUser: { color: '#818CF8', fontSize: 12, fontWeight: '700', marginTop: 2 },
+    td: { color: '#E2E8F0', fontSize: 13, fontWeight: '600' },
+    tdSub: { color: '#64748B', fontSize: 11.5, marginTop: 2 },
+    badge: { alignSelf: 'flex-start', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 7 },
+    badgeTxt: { fontSize: 10.5, fontWeight: '800' },
+    rowActions: { flex: 1, flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 7 },
+    impersonateBtn: {
+        backgroundColor: '#4F46E5',
+        paddingHorizontal: 11,
+        paddingVertical: 7,
         borderRadius: 8,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 6,
+        gap: 5,
     },
-    credBtnText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+    impersonateTxt: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' },
+    iconBtn: {
+        width: 34,
+        height: 34,
+        borderRadius: 8,
+        backgroundColor: '#0B1120',
+        borderWidth: 1,
+        borderColor: '#1E293B',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    emptyTxt: { color: '#64748B', fontSize: 13, textAlign: 'center', paddingVertical: 28, fontStyle: 'italic' },
     backdrop: {
         flex: 1,
-        backgroundColor: 'rgba(15,23,42,0.6)',
+        backgroundColor: 'rgba(0,0,0,0.72)',
         justifyContent: 'center',
         alignItems: 'center',
-        padding: 16,
+        padding: 20,
     },
     modalCard: {
         width: '100%',
-        maxWidth: 440,
-        backgroundColor: '#FFFFFF',
-        borderRadius: 18,
-        padding: 22,
-    },
-    modalHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: 16,
-    },
-    modalTitle: { fontSize: 17, fontWeight: '800', color: '#0F172A' },
-    modalSub: { fontSize: 12, color: '#64748B' },
-    label: { fontSize: 12, fontWeight: '700', color: '#334155', marginBottom: 6 },
-    input: {
-        backgroundColor: '#F8FAFC',
+        maxWidth: 500,
+        maxHeight: '90%',
+        backgroundColor: '#111827',
+        borderRadius: 20,
+        padding: 24,
         borderWidth: 1,
-        borderColor: '#CBD5E1',
+        borderColor: '#1F2937',
+    },
+    modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 },
+    modalTitle: { color: '#F8FAFC', fontSize: 18, fontWeight: '800' },
+    modalSub: { color: '#94A3B8', fontSize: 12, marginTop: 2 },
+    label: { color: '#CBD5E1', fontSize: 12, fontWeight: '700', marginBottom: 5 },
+    row2: { flexDirection: 'row', gap: 10 },
+    input: {
+        backgroundColor: '#0B1120',
+        borderWidth: 1,
+        borderColor: '#1E293B',
         borderRadius: 10,
         height: 42,
         paddingHorizontal: 12,
-        fontSize: 13,
-        marginBottom: 14,
+        color: '#F8FAFC',
+        fontSize: 13.5,
+        marginBottom: 12,
         outlineStyle: 'none',
     } as any,
-    roleSelectPill: {
-        paddingHorizontal: 12,
+    chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 12 },
+    chip: {
+        paddingHorizontal: 11,
         paddingVertical: 7,
-        borderRadius: 10,
-        backgroundColor: '#F1F5F9',
+        borderRadius: 9,
+        backgroundColor: '#0B1120',
+        borderWidth: 1,
+        borderColor: '#1E293B',
     },
-    roleSelectPillActive: { backgroundColor: '#0F172A' },
-    roleSelectTxt: { fontSize: 11, fontWeight: '800', color: '#475569' },
-    cancelBtn: {
-        flex: 1,
-        paddingVertical: 12,
-        borderRadius: 10,
-        backgroundColor: '#F1F5F9',
-        alignItems: 'center',
-    },
-    cancelBtnTxt: { fontSize: 13, fontWeight: '700', color: '#475569' },
-    saveBtn: {
-        flex: 1.5,
-        paddingVertical: 12,
-        borderRadius: 10,
-        backgroundColor: '#3B38F6',
-        alignItems: 'center',
-    },
-    saveBtnTxt: { fontSize: 13, fontWeight: '800', color: '#FFFFFF' },
+    chipActive: { backgroundColor: '#4F46E5', borderColor: '#4F46E5' },
+    chipTxt: { color: '#94A3B8', fontSize: 11.5, fontWeight: '800' },
+    modalFooter: { flexDirection: 'row', gap: 10, marginTop: 10 },
+    cancelBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, backgroundColor: '#1E293B', alignItems: 'center' },
+    cancelTxt: { color: '#CBD5E1', fontSize: 13, fontWeight: '700' },
+    saveBtn: { flex: 1.5, paddingVertical: 12, borderRadius: 10, backgroundColor: '#4F46E5', alignItems: 'center' },
+    saveTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
 });

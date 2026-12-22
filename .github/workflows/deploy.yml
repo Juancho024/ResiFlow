@@ -1,0 +1,23 @@
+name: Deploy Frontend to Azure
+
+on:
+  push:
+    branches: [ "master" ]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Ejecutar despliegue del Frontend en Azure VM
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.AZURE_HOST }}
+          username: ${{ secrets.AZURE_USER }}
+          key: ${{ secrets.AZURE_SSH_KEY }}
+          script: |
+            cd /home/azureuser/resiflow
+            git pull origin master
+            npm install
+            npm run build
+            sudo cp -r dist/* /var/www/html/resiflow/
