@@ -2,22 +2,55 @@ name: Deploy Frontend to Azure
 
 on:
   push:
-    branches: [ "master" ]
+    branches: [ master ]
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Ejecutar despliegue del Frontend en Azure VM
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Instalar dependencias y compilar Web
+        run: |
+          npm install --legacy-peer-deps
+          npx expo export --platform web
+
+      - name: Limpiar carpeta temporal en Azure
         uses: appleboy/ssh-action@v1.0.3
         with:
-          host: ${{ secrets.AZURE_HOST }}
-          username: ${{ secrets.AZURE_USER }}
-          key: ${{ secrets.AZURE_SSH_KEY }}
+          host: ${{ secrets.AZURE_HOST }}       # <-- deja el nombre exacto de tu secret actual
+          username: ${{ secrets.AZURE_USER }}   # <-- deja el nombre exacto de tu secret actual
+          key: ${{ secrets.AZURE_SSH_KEY }}     # <-- deja el nombre exacto de tu secret actual
           script: |
-            cd /var/www/html/resiflow
-            git pull origin master
-            npm install
-            npm run build
-            sudo cp -r dist/* /var/www/html/resiflow/
+            rm -rf /tmp/resiflow-dist
+            mkdir -p /tmp/resiflow-dist
+
+      - name: Subir build compilado (dist) a Azure
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.AZURE_HOST }}       # <-- mismo secret
+          username: ${{ secrets.AZURE_USER }}   # <-- mismo secret
+          key: ${{ secrets.AZURE_SSH_KEY }}     # <-- mismo secret
+          source: "dist/*"
+          target: "/tmp/resiflow-dist"
+          strip_components: 1
+
+      - name: Publicar en Nginx (/var/www/html/resiflow)
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.AZURE_HOST }}       # <-- mismo secret
+          username: ${{ secrets.AZURE_USER }}   # <-- mismo secret
+          key: ${{ secrets.AZURE_SSH_KEY }}     # <-- mismo secret
+          script: |
+            sudo mkdir -p /var/www/html/resiflow
+            sudo rm -rf /var/www/html/resiflow/*
+            sudo cp -r /tmp/resiflow-dist/* /var/www/html/resiflow/
+            sudo chown -R www-data:www-data /var/www/html/resiflow
+            rm -rf /tmp/resiflow-dist
