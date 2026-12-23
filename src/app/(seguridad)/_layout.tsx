@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Image, } from 'react-native';
 import { Slot, useRouter } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -36,7 +36,7 @@ export default function SeguridadLayout() {
             return;
         }
         if (current.rol === 'EMPRESA') {
-            router.replace('/(empresa)/dashboard');
+            router.replace('/(empresa)/MasterDashboard');
             return;
         }
 
@@ -88,8 +88,12 @@ export default function SeguridadLayout() {
                 ]}
             >
                 <View style={styles.topLeft}>
-                    <View style={styles.shieldBox}>
-                        <MaterialCommunityIcons name="shield-account" size={22} color="#4ADE80" />
+                    <View style={styles.loginLogoBox}>
+                        <Image
+                            source={require('../../assets/images/systemmanager_sinfondo.png')}
+                            style={{ width: 32, height: 32 }}
+                            resizeMode="contain"
+                        />
                     </View>
                     <View style={{ flex: 1 }}>
                         <Text style={styles.condoTitle} numberOfLines={1}>
@@ -143,6 +147,16 @@ const styles = StyleSheet.create({
         height: 40,
         borderRadius: 12,
         backgroundColor: 'rgba(239, 68, 68, 0.16)',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    loginLogoBox: {
+        width: 48,
+        height: 48,
+        borderRadius: 14,
+        backgroundColor: '#EFF6FF',
+        borderWidth: 1,
+        borderColor: '#BFDBFE',
         alignItems: 'center',
         justifyContent: 'center',
     },

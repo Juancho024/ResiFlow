@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { Slot, useRouter, usePathname } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
-import { ResiAlert } from '../(auth)/login';
+import { ResiAlert, SessionStore } from '../(auth)/login';
 
 const API_MASTER = 'https://www.jrtechnology.duckdns.org/resiflow-master/api/master';
 const MASTER_STORAGE_KEY = 'resiflow_master_session';
@@ -93,7 +93,7 @@ export const MasterSessionStore = {
 };
 
 const NAV_ITEMS = [
-    { label: 'Dashboard', icon: 'grid', path: '/(empresa)/dashboard', match: 'dashboard' },
+    { label: 'Dashboard', icon: 'grid', path: '/(empresa)/MasterDashboard', match: 'MasterDashboard' },
     { label: 'Residenciales', icon: 'home', path: '/(empresa)/ControlResidencial', match: 'ControlResidencial' },
     { label: 'Usuarios Globales', icon: 'users', path: '/(empresa)/ControlUsuario', match: 'ControlUsuario' },
     { label: 'Modo Auditoría', icon: 'monitor', path: '/(empresa)/ModoAuditoria', match: 'ModoAuditoria' },
@@ -162,12 +162,12 @@ export default function EmpresaLayout() {
             ResiAlert.toast(`Bienvenido, ${nuevaSesion.nombre}`, 'SUCCESS');
 
             if (
-                !pathname.includes('dashboard') &&
+                !pathname.includes('MasterDashboard') &&
                 !pathname.includes('Control') &&
                 !pathname.includes('ModoAuditoria') &&
                 !pathname.includes('ActivityLog')
             ) {
-                router.replace('/(empresa)/dashboard');
+                router.replace('/(empresa)/MasterDashboard');
             }
         } catch {
             ResiAlert.error('Error de Conexión', 'No se pudo conectar con api-ResiFlowMaster.');
@@ -212,11 +212,11 @@ export default function EmpresaLayout() {
 
                     <Text style={styles.inputLabel}>Usuario Master</Text>
                     <View style={styles.inputRow}>
-                        <Feather name="shield" size={16} color="#818CF8" />
+                        <Feather name="shield" size={16} color="#2563EB" />
                         <TextInput
                             style={styles.inputField}
                             placeholder="Ej: master_admin"
-                            placeholderTextColor="#64748B"
+                            placeholderTextColor="#94A3B8"
                             autoCapitalize="none"
                             value={usuario}
                             onChangeText={setUsuario}
@@ -226,11 +226,11 @@ export default function EmpresaLayout() {
 
                     <Text style={styles.inputLabel}>Contraseña</Text>
                     <View style={styles.inputRow}>
-                        <Feather name="lock" size={16} color="#818CF8" />
+                        <Feather name="lock" size={16} color="#2563EB" />
                         <TextInput
                             style={styles.inputField}
                             placeholder="••••••••••••"
-                            placeholderTextColor="#64748B"
+                            placeholderTextColor="#94A3B8"
                             secureTextEntry={!verPass}
                             autoCapitalize="none"
                             value={password}
@@ -238,7 +238,7 @@ export default function EmpresaLayout() {
                             onSubmitEditing={() => void iniciarSesionMaster()}
                         />
                         <TouchableOpacity onPress={() => setVerPass(!verPass)}>
-                            <Feather name={verPass ? 'eye-off' : 'eye'} size={16} color="#94A3B8" />
+                            <Feather name={verPass ? 'eye-off' : 'eye'} size={16} color="#64748B" />
                         </TouchableOpacity>
                     </View>
 
@@ -261,7 +261,7 @@ export default function EmpresaLayout() {
                         <TouchableOpacity onPress={() => router.push('/info' as any)}>
                             <Text style={styles.loginLink}>Ver página /info</Text>
                         </TouchableOpacity>
-                        <Text style={{ color: '#334155' }}>•</Text>
+                        <Text style={{ color: '#CBD5E1' }}>•</Text>
                         <TouchableOpacity onPress={() => router.push('/(auth)/login')}>
                             <Text style={styles.loginLink}>Login de Residenciales</Text>
                         </TouchableOpacity>
@@ -284,8 +284,12 @@ export default function EmpresaLayout() {
                 <View style={[styles.sidebar, !isDesktop && styles.sidebarOverlay]}>
                     <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
                         <View style={styles.brandBox}>
-                            <View style={styles.logoIcon}>
-                                <MaterialCommunityIcons name="home-city-outline" size={22} color="#FFFFFF" />
+                            <View style={styles.loginLogoBox}>
+                                <Image
+                                    source={require('../../assets/images/systemmanager_sinfondo.png')}
+                                    style={{ width: 32, height: 32 }}
+                                    resizeMode="contain"
+                                />
                             </View>
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.brandTitle}>ResiFlow</Text>
@@ -293,7 +297,7 @@ export default function EmpresaLayout() {
                             </View>
                             {!isDesktop && (
                                 <TouchableOpacity onPress={() => setMenuAbiertoMovil(false)}>
-                                    <Feather name="x" size={20} color="#94A3B8" />
+                                    <Feather name="x" size={20} color="#64748B" />
                                 </TouchableOpacity>
                             )}
                         </View>
@@ -318,7 +322,7 @@ export default function EmpresaLayout() {
                                         <Feather
                                             name={item.icon as any}
                                             size={17}
-                                            color={active ? '#FFFFFF' : '#94A3B8'}
+                                            color={active ? '#FFFFFF' : '#64748B'}
                                         />
                                         <Text style={[styles.menuText, active && styles.menuTextActive]}>
                                             {item.label}
@@ -341,9 +345,9 @@ export default function EmpresaLayout() {
                                 }
                             }}
                         >
-                            <Feather name="globe" size={15} color="#34D399" />
+                            <Feather name="globe" size={15} color="#059669" />
                             <Text style={styles.publicLinkTxt}>Abrir Landing /info</Text>
-                            <Feather name="external-link" size={13} color="#64748B" />
+                            <Feather name="external-link" size={13} color="#059669" />
                         </TouchableOpacity>
                     </ScrollView>
 
@@ -358,7 +362,7 @@ export default function EmpresaLayout() {
                             </View>
                         </View>
                         <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
-                            <Feather name="log-out" size={15} color="#F87171" />
+                            <Feather name="log-out" size={15} color="#DC2626" />
                             <Text style={styles.logoutText}>Cerrar Sesión Master</Text>
                         </TouchableOpacity>
                     </View>
@@ -373,18 +377,13 @@ export default function EmpresaLayout() {
                                 style={styles.mobileMenuBtn}
                                 onPress={() => setMenuAbiertoMovil(!menuAbiertoMovil)}
                             >
-                                <Feather name="menu" size={20} color="#F8FAFC" />
+                                <Feather name="menu" size={20} color="#0F172A" />
                             </TouchableOpacity>
                         )}
                         <View>
                             <Text style={styles.topbarTitle}>ResiFlow Master Control</Text>
                             <Text style={styles.topbarSubtitle}>JR Technology S.R.L. · Infraestructura Multi-Condominio</Text>
                         </View>
-                    </View>
-
-                    <View style={styles.statusChip}>
-                        <View style={styles.statusDot} />
-                        <Text style={styles.statusTxt}>API Master :8083</Text>
                     </View>
                 </View>
 
@@ -399,7 +398,7 @@ export default function EmpresaLayout() {
 const styles = StyleSheet.create({
     loginPage: {
         flex: 1,
-        backgroundColor: '#090D16',
+        backgroundColor: '#F8FBFF',
         alignItems: 'center',
         justifyContent: 'center',
         padding: 20,
@@ -407,49 +406,54 @@ const styles = StyleSheet.create({
     loginCard: {
         width: '100%',
         maxWidth: 440,
-        backgroundColor: '#111827',
+        backgroundColor: '#FFFFFF',
         borderRadius: 22,
         padding: 30,
         borderWidth: 1,
-        borderColor: '#1F2937',
+        borderColor: '#E2E8F0',
+        shadowColor: '#0F172A',
+        shadowOpacity: 0.06,
+        shadowRadius: 20,
+        shadowOffset: { width: 0, height: 8 },
+        elevation: 4,
     },
     loginLogoRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 18 },
     loginLogoBox: {
         width: 48,
         height: 48,
         borderRadius: 14,
-        backgroundColor: '#1E1B4B',
+        backgroundColor: '#EFF6FF',
         borderWidth: 1,
-        borderColor: '#4F46E5',
+        borderColor: '#BFDBFE',
         alignItems: 'center',
         justifyContent: 'center',
     },
-    loginBrand: { color: '#F8FAFC', fontSize: 20, fontWeight: '900' },
-    loginBrandSub: { color: '#94A3B8', fontSize: 12, fontWeight: '600' },
+    loginBrand: { color: '#0F172A', fontSize: 20, fontWeight: '900' },
+    loginBrandSub: { color: '#64748B', fontSize: 12, fontWeight: '600' },
     securePill: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
-        backgroundColor: 'rgba(99,102,241,0.12)',
+        backgroundColor: '#ECFDF5',
         borderWidth: 1,
-        borderColor: 'rgba(99,102,241,0.35)',
+        borderColor: '#A7F3D0',
         paddingHorizontal: 12,
         paddingVertical: 7,
         borderRadius: 10,
         marginBottom: 18,
     },
-    secureDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#34D399' },
-    securePillTxt: { color: '#A5B4FC', fontSize: 10, fontWeight: '800', letterSpacing: 0.6 },
-    loginTitle: { color: '#F8FAFC', fontSize: 22, fontWeight: '800', marginBottom: 6 },
-    loginDesc: { color: '#94A3B8', fontSize: 13, lineHeight: 19, marginBottom: 20 },
-    inputLabel: { color: '#CBD5E1', fontSize: 12, fontWeight: '700', marginBottom: 6 },
+    secureDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#10B981' },
+    securePillTxt: { color: '#047857', fontSize: 10, fontWeight: '800', letterSpacing: 0.6 },
+    loginTitle: { color: '#0F172A', fontSize: 22, fontWeight: '900', marginBottom: 6 },
+    loginDesc: { color: '#475569', fontSize: 13.5, lineHeight: 20, marginBottom: 20 },
+    inputLabel: { color: '#334155', fontSize: 12, fontWeight: '700', marginBottom: 6 },
     inputRow: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 10,
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
         borderRadius: 12,
         height: 46,
         paddingHorizontal: 14,
@@ -458,12 +462,12 @@ const styles = StyleSheet.create({
     inputField: {
         flex: 1,
         height: '100%',
-        color: '#F8FAFC',
+        color: '#0F172A',
         fontSize: 14,
         outlineStyle: 'none',
     } as any,
     loginBtn: {
-        backgroundColor: '#4F46E5',
+        backgroundColor: '#2563EB',
         height: 48,
         borderRadius: 12,
         flexDirection: 'row',
@@ -480,14 +484,14 @@ const styles = StyleSheet.create({
         gap: 10,
         marginTop: 20,
     },
-    loginLink: { color: '#818CF8', fontSize: 12.5, fontWeight: '700' },
+    loginLink: { color: '#2563EB', fontSize: 12.5, fontWeight: '700' },
 
-    root: { flex: 1, flexDirection: 'row', backgroundColor: '#0B0E14' },
+    root: { flex: 1, flexDirection: 'row', backgroundColor: '#F8FBFF' },
     sidebar: {
         width: 268,
-        backgroundColor: '#0F141F',
+        backgroundColor: '#FFFFFF',
         borderRightWidth: 1,
-        borderRightColor: '#1E293B',
+        borderRightColor: '#E2E8F0',
         paddingTop: 20,
         paddingHorizontal: 16,
         paddingBottom: 16,
@@ -499,35 +503,36 @@ const styles = StyleSheet.create({
         bottom: 0,
         left: 0,
         zIndex: 60,
-        shadowColor: '#000',
-        shadowOpacity: 0.5,
+        shadowColor: '#0F172A',
+        shadowOpacity: 0.14,
         shadowRadius: 20,
+        elevation: 8,
     },
     brandBox: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 18, paddingHorizontal: 4 },
     logoIcon: {
         width: 40,
         height: 40,
         borderRadius: 12,
-        backgroundColor: '#4F46E5',
+        backgroundColor: '#2563EB',
         alignItems: 'center',
         justifyContent: 'center',
     },
-    brandTitle: { fontSize: 18, fontWeight: '900', color: '#FFFFFF' },
-    brandSub: { fontSize: 11, color: '#94A3B8', fontWeight: '600' },
+    brandTitle: { fontSize: 18, fontWeight: '900', color: '#0F172A' },
+    brandSub: { fontSize: 11, color: '#64748B', fontWeight: '600' },
     roleTag: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 7,
-        backgroundColor: 'rgba(79,70,229,0.16)',
+        backgroundColor: '#EFF6FF',
         paddingHorizontal: 10,
         paddingVertical: 7,
         borderRadius: 9,
         marginBottom: 18,
         borderWidth: 1,
-        borderColor: 'rgba(99,102,241,0.35)',
+        borderColor: '#BFDBFE',
     },
-    roleDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#34D399' },
-    roleTagText: { fontSize: 10, fontWeight: '800', color: '#A5B4FC', letterSpacing: 0.5 },
+    roleDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#10B981' },
+    roleTagText: { fontSize: 10, fontWeight: '800', color: '#1D4ED8', letterSpacing: 0.5 },
     menuList: { gap: 5 },
     menuItem: {
         flexDirection: 'row',
@@ -537,10 +542,10 @@ const styles = StyleSheet.create({
         paddingHorizontal: 13,
         borderRadius: 11,
     },
-    menuItemActive: { backgroundColor: '#4F46E5' },
-    menuText: { flex: 1, fontSize: 13.5, fontWeight: '600', color: '#94A3B8' },
+    menuItemActive: { backgroundColor: '#2563EB' },
+    menuText: { flex: 1, fontSize: 13.5, fontWeight: '700', color: '#475569' },
     menuTextActive: { color: '#FFFFFF', fontWeight: '800' },
-    divider: { height: 1, backgroundColor: '#1E293B', marginVertical: 16 },
+    divider: { height: 1, backgroundColor: '#E2E8F0', marginVertical: 16 },
     publicLinkBtn: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -548,24 +553,26 @@ const styles = StyleSheet.create({
         paddingVertical: 10,
         paddingHorizontal: 12,
         borderRadius: 10,
-        backgroundColor: 'rgba(16,185,129,0.08)',
+        backgroundColor: '#ECFDF5',
         borderWidth: 1,
-        borderColor: 'rgba(52,211,153,0.22)',
+        borderColor: '#A7F3D0',
     },
-    publicLinkTxt: { flex: 1, color: '#6EE7B7', fontSize: 12.5, fontWeight: '700' },
-    sidebarFooter: { borderTopWidth: 1, borderTopColor: '#1E293B', paddingTop: 14, gap: 10 },
+    publicLinkTxt: { flex: 1, color: '#047857', fontSize: 12.5, fontWeight: '800' },
+    sidebarFooter: { borderTopWidth: 1, borderTopColor: '#E2E8F0', paddingTop: 14, gap: 10 },
     userCard: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     avatar: {
         width: 36,
         height: 36,
         borderRadius: 12,
-        backgroundColor: '#312E81',
+        backgroundColor: '#DBEAFE',
+        borderWidth: 1,
+        borderColor: '#BFDBFE',
         alignItems: 'center',
         justifyContent: 'center',
     },
-    avatarText: { color: '#C7D2FE', fontWeight: '900', fontSize: 13 },
-    userName: { fontSize: 13, fontWeight: '800', color: '#F8FAFC' },
-    userEmail: { fontSize: 11, color: '#94A3B8' },
+    avatarText: { color: '#1D4ED8', fontWeight: '900', fontSize: 13 },
+    userName: { fontSize: 13, fontWeight: '800', color: '#0F172A' },
+    userEmail: { fontSize: 11, color: '#64748B', fontWeight: '600' },
     logoutBtn: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -573,17 +580,17 @@ const styles = StyleSheet.create({
         gap: 8,
         paddingVertical: 10,
         borderRadius: 10,
-        backgroundColor: 'rgba(239,68,68,0.12)',
+        backgroundColor: '#FEF2F2',
         borderWidth: 1,
-        borderColor: 'rgba(239,68,68,0.28)',
+        borderColor: '#FECACA',
     },
-    logoutText: { color: '#F87171', fontSize: 12, fontWeight: '800' },
-    mainArea: { flex: 1, backgroundColor: '#0B0E14' },
+    logoutText: { color: '#DC2626', fontSize: 12, fontWeight: '800' },
+    mainArea: { flex: 1, backgroundColor: '#F8FBFF' },
     topbar: {
         height: 64,
-        backgroundColor: '#0F141F',
+        backgroundColor: '#FFFFFF',
         borderBottomWidth: 1,
-        borderBottomColor: '#1E293B',
+        borderBottomColor: '#E2E8F0',
         paddingHorizontal: 24,
         flexDirection: 'row',
         alignItems: 'center',
@@ -593,24 +600,26 @@ const styles = StyleSheet.create({
         width: 36,
         height: 36,
         borderRadius: 10,
-        backgroundColor: '#1E293B',
+        backgroundColor: '#F1F5F9',
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
         alignItems: 'center',
         justifyContent: 'center',
     },
-    topbarTitle: { fontSize: 15, fontWeight: '800', color: '#F8FAFC' },
+    topbarTitle: { fontSize: 15, fontWeight: '900', color: '#0F172A' },
     topbarSubtitle: { fontSize: 11, color: '#64748B', fontWeight: '600' },
     statusChip: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 6,
-        backgroundColor: 'rgba(16,185,129,0.12)',
+        backgroundColor: '#ECFDF5',
         borderWidth: 1,
-        borderColor: 'rgba(52,211,153,0.3)',
+        borderColor: '#A7F3D0',
         paddingHorizontal: 10,
         paddingVertical: 5,
         borderRadius: 999,
     },
-    statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#34D399' },
-    statusTxt: { color: '#6EE7B7', fontSize: 11, fontWeight: '800' },
+    statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#10B981' },
+    statusTxt: { color: '#047857', fontSize: 11, fontWeight: '800' },
     slotContainer: { flex: 1 },
 });

@@ -166,7 +166,7 @@ export default function ActivityLogGlobalScreen() {
                         <TextInput
                             style={styles.searchInput}
                             placeholder="Buscar por texto, usuario, pago, categoría o residencial..."
-                            placeholderTextColor="#64748B"
+                            placeholderTextColor="#94A3B8"
                             value={buscar}
                             onChangeText={setBuscar}
                             onSubmitEditing={() => void consultarLogs()}
@@ -188,7 +188,7 @@ export default function ActivityLogGlobalScreen() {
                         <TextInput
                             style={styles.dateInput}
                             placeholder="YYYY-MM-DD"
-                            placeholderTextColor="#64748B"
+                            placeholderTextColor="#94A3B8"
                             value={desde}
                             onChangeText={setDesde}
                         />
@@ -199,7 +199,7 @@ export default function ActivityLogGlobalScreen() {
                         <TextInput
                             style={styles.dateInput}
                             placeholder="YYYY-MM-DD"
-                            placeholderTextColor="#64748B"
+                            placeholderTextColor="#94A3B8"
                             value={hasta}
                             onChangeText={setHasta}
                         />
@@ -231,10 +231,10 @@ export default function ActivityLogGlobalScreen() {
             </View>
 
             {cargando ? (
-                <ActivityIndicator size="large" color="#6366F1" style={{ marginTop: 40 }} />
+                <ActivityIndicator size="large" color="#2563EB" style={{ marginTop: 40 }} />
             ) : logs.length === 0 ? (
                 <View style={styles.emptyCard}>
-                    <Feather name="inbox" size={30} color="#64748B" />
+                    <Feather name="inbox" size={30} color="#94A3B8" />
                     <Text style={styles.emptyTitle}>Sin movimientos para este filtro</Text>
                     <Text style={styles.emptySub}>Prueba limpiando el rango de fecha o seleccionando todos los residenciales.</Text>
                 </View>
@@ -250,14 +250,14 @@ export default function ActivityLogGlobalScreen() {
                                             style={[
                                                 styles.originBadge,
                                                 esMaster
-                                                    ? { backgroundColor: 'rgba(16,185,129,0.16)' }
-                                                    : { backgroundColor: 'rgba(99,102,241,0.16)' },
+                                                    ? { backgroundColor: '#D1FAE5' }
+                                                    : { backgroundColor: '#DBEAFE' },
                                             ]}
                                         >
                                             <Text
                                                 style={[
                                                     styles.originTxt,
-                                                    { color: esMaster ? '#34D399' : '#A5B4FC' },
+                                                    { color: esMaster ? '#047857' : '#1D4ED8' },
                                                 ]}
                                             >
                                                 {esMaster ? 'MASTER' : 'RESIFLOW'}
@@ -287,14 +287,14 @@ export default function ActivityLogGlobalScreen() {
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#0B0E14' },
+    container: { flex: 1, backgroundColor: '#F8FBFF' },
     content: { padding: 26, paddingBottom: 60, maxWidth: 1380, width: '100%', alignSelf: 'center', gap: 18 },
     headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 },
-    kicker: { color: '#34D399', fontSize: 11, fontWeight: '800', letterSpacing: 1, marginBottom: 4 },
-    title: { color: '#F8FAFC', fontSize: 26, fontWeight: '900' },
-    subtitle: { color: '#94A3B8', fontSize: 13, marginTop: 3 },
+    kicker: { color: '#059669', fontSize: 11, fontWeight: '800', letterSpacing: 1, marginBottom: 4 },
+    title: { color: '#0F172A', fontSize: 26, fontWeight: '900' },
+    subtitle: { color: '#64748B', fontSize: 13, marginTop: 3 },
     refreshBtn: {
-        backgroundColor: '#4F46E5',
+        backgroundColor: '#2563EB',
         paddingHorizontal: 16,
         paddingVertical: 11,
         borderRadius: 11,
@@ -304,23 +304,28 @@ const styles = StyleSheet.create({
     },
     refreshTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
     filtersCard: {
-        backgroundColor: '#121722',
+        backgroundColor: '#FFFFFF',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#E2E8F0',
         borderRadius: 18,
         padding: 18,
+        shadowColor: '#0F172A',
+        shadowOpacity: 0.04,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 3 },
+        elevation: 2,
     },
-    filterLbl: { color: '#94A3B8', fontSize: 11.5, fontWeight: '800', marginBottom: 8 },
+    filterLbl: { color: '#475569', fontSize: 11.5, fontWeight: '800', marginBottom: 8 },
     pill: {
         paddingHorizontal: 13,
         paddingVertical: 7,
         borderRadius: 999,
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
     },
-    pillActive: { backgroundColor: '#4F46E5', borderColor: '#4F46E5' },
-    pillTxt: { color: '#94A3B8', fontSize: 12, fontWeight: '700' },
+    pillActive: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
+    pillTxt: { color: '#475569', fontSize: 12, fontWeight: '700' },
     inputsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center' },
     searchBox: {
         flex: 2,
@@ -328,30 +333,30 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
         borderRadius: 11,
         height: 44,
         paddingHorizontal: 13,
     },
-    searchInput: { flex: 1, height: '100%', color: '#F8FAFC', fontSize: 13, outlineStyle: 'none' } as any,
+    searchInput: { flex: 1, height: '100%', color: '#0F172A', fontSize: 13, outlineStyle: 'none' } as any,
     dateBox: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
         borderRadius: 11,
         height: 44,
         paddingHorizontal: 12,
         minWidth: 175,
     },
     dateTag: { color: '#64748B', fontSize: 11, fontWeight: '800' },
-    dateInput: { flex: 1, color: '#F8FAFC', fontSize: 12.5, outlineStyle: 'none' } as any,
+    dateInput: { flex: 1, color: '#0F172A', fontSize: 12.5, outlineStyle: 'none' } as any,
     applyBtn: {
-        backgroundColor: '#4F46E5',
+        backgroundColor: '#2563EB',
         height: 44,
         paddingHorizontal: 18,
         borderRadius: 11,
@@ -363,36 +368,41 @@ const styles = StyleSheet.create({
     quickDatesRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 12 },
     quickLbl: { color: '#64748B', fontSize: 11.5, fontWeight: '700' },
     quickDateBtn: {
-        backgroundColor: '#0B1120',
+        backgroundColor: '#EFF6FF',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#BFDBFE',
         paddingHorizontal: 10,
         paddingVertical: 5,
         borderRadius: 8,
     },
-    quickDateTxt: { color: '#CBD5E1', fontSize: 11, fontWeight: '700' },
+    quickDateTxt: { color: '#1D4ED8', fontSize: 11, fontWeight: '700' },
     emptyCard: {
-        backgroundColor: '#121722',
+        backgroundColor: '#FFFFFF',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#E2E8F0',
         borderRadius: 18,
         padding: 40,
         alignItems: 'center',
     },
-    emptyTitle: { color: '#F8FAFC', fontSize: 16, fontWeight: '800', marginTop: 10 },
-    emptySub: { color: '#94A3B8', fontSize: 13, marginTop: 4 },
+    emptyTitle: { color: '#0F172A', fontSize: 16, fontWeight: '800', marginTop: 10 },
+    emptySub: { color: '#64748B', fontSize: 13, marginTop: 4 },
     listCard: {
-        backgroundColor: '#121722',
+        backgroundColor: '#FFFFFF',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#E2E8F0',
         borderRadius: 18,
         padding: 16,
         gap: 10,
+        shadowColor: '#0F172A',
+        shadowOpacity: 0.04,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 3 },
+        elevation: 2,
     },
     logItem: {
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#E2E8F0',
         borderRadius: 12,
         padding: 14,
         gap: 8,
@@ -406,10 +416,10 @@ const styles = StyleSheet.create({
     },
     originBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
     originTxt: { fontSize: 10, fontWeight: '900', letterSpacing: 0.5 },
-    resBadge: { backgroundColor: '#1E293B', paddingHorizontal: 9, paddingVertical: 3, borderRadius: 6 },
-    resBadgeTxt: { color: '#E2E8F0', fontSize: 11, fontWeight: '800' },
-    catBadge: { backgroundColor: 'rgba(56,189,248,0.14)', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
-    catBadgeTxt: { color: '#38BDF8', fontSize: 10.5, fontWeight: '800' },
+    resBadge: { backgroundColor: '#E2E8F0', paddingHorizontal: 9, paddingVertical: 3, borderRadius: 6 },
+    resBadgeTxt: { color: '#1E293B', fontSize: 11, fontWeight: '800' },
+    catBadge: { backgroundColor: '#E0F2FE', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
+    catBadgeTxt: { color: '#0369A1', fontSize: 10.5, fontWeight: '800' },
     fechaTxt: { color: '#64748B', fontSize: 11.5, fontWeight: '700' },
-    msgTxt: { color: '#E2E8F0', fontSize: 13.5, lineHeight: 20 },
+    msgTxt: { color: '#1E293B', fontSize: 13.5, lineHeight: 20 },
 });

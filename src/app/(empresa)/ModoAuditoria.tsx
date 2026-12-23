@@ -234,12 +234,12 @@ export default function ModoAuditoriaScreen() {
                                         }
                                     }}
                                 >
-                                    <Feather name="external-link" size={14} color="#CBD5E1" />
+                                    <Feather name="external-link" size={14} color="#334155" />
                                     <Text style={styles.outlineBtnTxt}>Nueva Pestaña</Text>
                                 </TouchableOpacity>
 
                                 <TouchableOpacity style={styles.stopBtn} onPress={cerrarAuditoria}>
-                                    <Feather name="square" size={13} color="#F87171" />
+                                    <Feather name="square" size={13} color="#DC2626" />
                                     <Text style={styles.stopBtnTxt}>Cerrar Vista</Text>
                                 </TouchableOpacity>
                             </>
@@ -277,7 +277,7 @@ export default function ModoAuditoriaScreen() {
                                     setUsuarioSelId(null);
                                 }}
                             >
-                                <Text style={[styles.chipTxt, modoSeleccionado === m && { color: '#052E16' }]}>
+                                <Text style={[styles.chipTxt, modoSeleccionado === m && { color: '#FFFFFF' }]}>
                                     {m === 'ADMIN' ? 'Modo Encargado / Admin' : m === 'PROPIETARIO' ? 'Modo Propietario' : 'Modo Inquilino'}
                                 </Text>
                             </TouchableOpacity>
@@ -290,7 +290,7 @@ export default function ModoAuditoriaScreen() {
                                     style={[styles.miniChip, usuarioSelId === null && styles.miniChipActive]}
                                     onPress={() => setUsuarioSelId(null)}
                                 >
-                                    <Text style={[styles.miniChipTxt, usuarioSelId === null && { color: '#FFFFFF' }]}>
+                                    <Text style={[styles.miniChipTxt, usuarioSelId === null && { color: '#1D4ED8' }]}>
                                         Automática
                                     </Text>
                                 </TouchableOpacity>
@@ -300,7 +300,7 @@ export default function ModoAuditoriaScreen() {
                                         style={[styles.miniChip, usuarioSelId === u.id && styles.miniChipActive]}
                                         onPress={() => setUsuarioSelId(u.id)}
                                     >
-                                        <Text style={[styles.miniChipTxt, usuarioSelId === u.id && { color: '#FFFFFF' }]}>
+                                        <Text style={[styles.miniChipTxt, usuarioSelId === u.id && { color: '#1D4ED8' }]}>
                                             @{u.username} ({u.numApto})
                                         </Text>
                                     </TouchableOpacity>
@@ -367,7 +367,7 @@ export default function ModoAuditoriaScreen() {
                 ) : (
                     <View style={styles.placeholder}>
                         <View style={styles.placeholderIcon}>
-                            <Feather name="monitor" size={34} color="#818CF8" />
+                            <Feather name="monitor" size={34} color="#2563EB" />
                         </View>
                         <Text style={styles.placeholderTitle}>Listo para auditar en vivo</Text>
                         <Text style={styles.placeholderSub}>
@@ -381,14 +381,19 @@ export default function ModoAuditoriaScreen() {
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#0B0E14', padding: 18, gap: 14 },
+    container: { flex: 1, backgroundColor: '#F8FBFF', padding: 18, gap: 14 },
     toolbar: {
-        backgroundColor: '#121722',
+        backgroundColor: '#FFFFFF',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#E2E8F0',
         borderRadius: 16,
         padding: 16,
         gap: 12,
+        shadowColor: '#0F172A',
+        shadowOpacity: 0.04,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 3 },
+        elevation: 2,
     },
     toolbarRow: {
         flexDirection: 'row',
@@ -397,10 +402,10 @@ const styles = StyleSheet.create({
         flexWrap: 'wrap',
         gap: 10,
     },
-    kicker: { color: '#34D399', fontSize: 10, fontWeight: '800', letterSpacing: 0.9 },
-    title: { color: '#F8FAFC', fontSize: 20, fontWeight: '900', marginTop: 2 },
+    kicker: { color: '#059669', fontSize: 10, fontWeight: '800', letterSpacing: 0.9 },
+    title: { color: '#0F172A', fontSize: 20, fontWeight: '900', marginTop: 2 },
     launchBtn: {
-        backgroundColor: '#4F46E5',
+        backgroundColor: '#2563EB',
         paddingHorizontal: 16,
         paddingVertical: 10,
         borderRadius: 10,
@@ -410,9 +415,9 @@ const styles = StyleSheet.create({
     },
     launchBtnTxt: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' },
     outlineBtn: {
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#334155',
+        borderColor: '#CBD5E1',
         paddingHorizontal: 12,
         paddingVertical: 10,
         borderRadius: 10,
@@ -420,11 +425,11 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         gap: 6,
     },
-    outlineBtnTxt: { color: '#CBD5E1', fontSize: 12, fontWeight: '700' },
+    outlineBtnTxt: { color: '#334155', fontSize: 12, fontWeight: '700' },
     stopBtn: {
-        backgroundColor: 'rgba(239,68,68,0.12)',
+        backgroundColor: '#FEF2F2',
         borderWidth: 1,
-        borderColor: 'rgba(239,68,68,0.35)',
+        borderColor: '#FECACA',
         paddingHorizontal: 12,
         paddingVertical: 10,
         borderRadius: 10,
@@ -432,63 +437,68 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         gap: 6,
     },
-    stopBtnTxt: { color: '#F87171', fontSize: 12, fontWeight: '800' },
+    stopBtnTxt: { color: '#DC2626', fontSize: 12, fontWeight: '800' },
     selectorsWrap: { gap: 10 },
     modeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 },
-    selLbl: { color: '#94A3B8', fontSize: 11.5, fontWeight: '800', marginRight: 2 },
+    selLbl: { color: '#475569', fontSize: 11.5, fontWeight: '800', marginRight: 2 },
     chip: {
         paddingHorizontal: 12,
         paddingVertical: 7,
         borderRadius: 9,
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
     },
-    chipActive: { backgroundColor: '#4F46E5', borderColor: '#4F46E5' },
-    chipModeActive: { backgroundColor: '#34D399', borderColor: '#34D399' },
-    chipTxt: { color: '#94A3B8', fontSize: 11.5, fontWeight: '800' },
+    chipActive: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
+    chipModeActive: { backgroundColor: '#059669', borderColor: '#059669' },
+    chipTxt: { color: '#475569', fontSize: 11.5, fontWeight: '800' },
     miniChip: {
         paddingHorizontal: 10,
         paddingVertical: 5,
         borderRadius: 8,
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
     },
-    miniChipActive: { backgroundColor: '#1E293B', borderColor: '#818CF8' },
-    miniChipTxt: { color: '#94A3B8', fontSize: 11, fontWeight: '700' },
+    miniChipActive: { backgroundColor: '#EFF6FF', borderColor: '#2563EB' },
+    miniChipTxt: { color: '#475569', fontSize: 11, fontWeight: '700' },
     liveBanner: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
         flexWrap: 'wrap',
         gap: 8,
-        backgroundColor: 'rgba(16,185,129,0.1)',
+        backgroundColor: '#ECFDF5',
         borderWidth: 1,
-        borderColor: 'rgba(52,211,153,0.3)',
+        borderColor: '#A7F3D0',
         borderRadius: 10,
         paddingHorizontal: 12,
         paddingVertical: 8,
     },
-    liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#34D399' },
-    liveTxt: { color: '#6EE7B7', fontSize: 12, fontWeight: '800' },
+    liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#10B981' },
+    liveTxt: { color: '#047857', fontSize: 12, fontWeight: '800' },
     navJump: {
-        backgroundColor: '#0F172A',
+        backgroundColor: '#FFFFFF',
         borderWidth: 1,
-        borderColor: '#334155',
+        borderColor: '#A7F3D0',
         paddingHorizontal: 10,
         paddingVertical: 5,
         borderRadius: 7,
     },
-    navJumpTxt: { color: '#E2E8F0', fontSize: 11, fontWeight: '700' },
+    navJumpTxt: { color: '#065F46', fontSize: 11, fontWeight: '700' },
     viewport: {
         flex: 1,
         minHeight: 540,
-        backgroundColor: '#121722',
+        backgroundColor: '#FFFFFF',
         borderRadius: 16,
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#E2E8F0',
         overflow: 'hidden',
+        shadowColor: '#0F172A',
+        shadowOpacity: 0.04,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 3 },
+        elevation: 2,
     },
     placeholder: {
         flex: 1,
@@ -500,11 +510,13 @@ const styles = StyleSheet.create({
         width: 72,
         height: 72,
         borderRadius: 20,
-        backgroundColor: 'rgba(99,102,241,0.14)',
+        backgroundColor: '#EFF6FF',
+        borderWidth: 1,
+        borderColor: '#BFDBFE',
         alignItems: 'center',
         justifyContent: 'center',
         marginBottom: 16,
     },
-    placeholderTitle: { color: '#F8FAFC', fontSize: 20, fontWeight: '800', marginBottom: 8 },
-    placeholderSub: { color: '#94A3B8', fontSize: 14, lineHeight: 22, textAlign: 'center', maxWidth: 540 },
+    placeholderTitle: { color: '#0F172A', fontSize: 20, fontWeight: '900', marginBottom: 8 },
+    placeholderSub: { color: '#64748B', fontSize: 14, lineHeight: 22, textAlign: 'center', maxWidth: 540 },
 });

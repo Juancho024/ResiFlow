@@ -277,7 +277,7 @@ export default function ControlResidencialScreen() {
                 <TextInput
                     style={styles.searchInput}
                     placeholder="Buscar por nombre del residencial, bloques, plan o ID..."
-                    placeholderTextColor="#64748B"
+                    placeholderTextColor="#94A3B8"
                     value={busqueda}
                     onChangeText={setBusqueda}
                 />
@@ -289,7 +289,7 @@ export default function ControlResidencialScreen() {
             </View>
 
             {cargando ? (
-                <ActivityIndicator size="large" color="#6366F1" style={{ marginTop: 40 }} />
+                <ActivityIndicator size="large" color="#2563EB" style={{ marginTop: 40 }} />
             ) : (
                 <View style={styles.grid}>
                     {filtrados.map((item) => {
@@ -298,11 +298,11 @@ export default function ControlResidencialScreen() {
                         return (
                             <View
                                 key={item.id}
-                                style={[styles.card, suspendido && { borderColor: 'rgba(239,68,68,0.45)' }]}
+                                style={[styles.card, suspendido && { borderColor: '#FCA5A5' }]}
                             >
                                 <View style={styles.cardTop}>
                                     <View style={styles.iconBox}>
-                                        <MaterialCommunityIcons name="domain" size={22} color="#818CF8" />
+                                        <MaterialCommunityIcons name="domain" size={22} color="#2563EB" />
                                     </View>
                                     <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
                                         {susc?.codigoPlan ? (
@@ -314,14 +314,14 @@ export default function ControlResidencialScreen() {
                                             style={[
                                                 styles.stateBadge,
                                                 suspendido
-                                                    ? { backgroundColor: 'rgba(239,68,68,0.16)' }
-                                                    : { backgroundColor: 'rgba(16,185,129,0.16)' },
+                                                    ? { backgroundColor: '#FEE2E2' }
+                                                    : { backgroundColor: '#D1FAE5' },
                                             ]}
                                         >
                                             <Text
                                                 style={[
                                                     styles.stateBadgeTxt,
-                                                    { color: suspendido ? '#F87171' : '#34D399' },
+                                                    { color: suspendido ? '#DC2626' : '#047857' },
                                                 ]}
                                             >
                                                 {suspendido ? 'SUSPENDIDO' : 'OPERATIVO'}
@@ -348,7 +348,7 @@ export default function ControlResidencialScreen() {
                                     </View>
                                     <View style={styles.miniStat}>
                                         <Text style={styles.miniStatLbl}>Suscripción</Text>
-                                        <Text style={[styles.miniStatVal, { color: '#34D399' }]}>
+                                        <Text style={[styles.miniStatVal, { color: '#059669' }]}>
                                             {susc ? formatRD(susc.precioAcordado) : 'Sin plan'}
                                         </Text>
                                     </View>
@@ -377,22 +377,22 @@ export default function ControlResidencialScreen() {
                                     </TouchableOpacity>
 
                                     <TouchableOpacity style={styles.secBtn} onPress={() => abrirEditar(item)}>
-                                        <Feather name="edit-2" size={14} color="#CBD5E1" />
+                                        <Feather name="edit-2" size={14} color="#475569" />
                                     </TouchableOpacity>
 
                                     <TouchableOpacity
                                         style={[
                                             styles.secBtn,
                                             suspendido
-                                                ? { borderColor: '#34D399' }
-                                                : { borderColor: 'rgba(239,68,68,0.45)' },
+                                                ? { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }
+                                                : { backgroundColor: '#FEF2F2', borderColor: '#FECACA' },
                                         ]}
                                         onPress={() => confirmarToggleSuspender(item)}
                                     >
                                         <Feather
                                             name={suspendido ? 'play-circle' : 'pause-circle'}
                                             size={15}
-                                            color={suspendido ? '#34D399' : '#F87171'}
+                                            color={suspendido ? '#059669' : '#DC2626'}
                                         />
                                     </TouchableOpacity>
                                 </View>
@@ -411,8 +411,8 @@ export default function ControlResidencialScreen() {
                                 <Text style={styles.modalTitle}>Registrar Nuevo Residencial</Text>
                                 <Text style={styles.modalSub}>Crea el condominio, su suscripción y su primer Administrador</Text>
                             </View>
-                            <TouchableOpacity onPress={() => setModalCrear(false)}>
-                                <Feather name="x" size={20} color="#94A3B8" />
+                            <TouchableOpacity style={styles.modalCloseBtn} onPress={() => setModalCrear(false)}>
+                                <Feather name="x" size={18} color="#475569" />
                             </TouchableOpacity>
                         </View>
 
@@ -422,7 +422,7 @@ export default function ControlResidencialScreen() {
                             <TextInput
                                 style={styles.input}
                                 placeholder="Ej: Residencial Jardines del Norte"
-                                placeholderTextColor="#64748B"
+                                placeholderTextColor="#94A3B8"
                                 value={cNombreRes}
                                 onChangeText={setCNombreRes}
                             />
@@ -433,7 +433,7 @@ export default function ControlResidencialScreen() {
                                     <TextInput
                                         style={styles.input}
                                         placeholder="Ej: Torre A & B"
-                                        placeholderTextColor="#64748B"
+                                        placeholderTextColor="#94A3B8"
                                         value={cBloques}
                                         onChangeText={setCBloques}
                                     />
@@ -506,7 +506,7 @@ export default function ControlResidencialScreen() {
                                     <TextInput
                                         style={styles.input}
                                         placeholder="Ej: Carlos Pérez"
-                                        placeholderTextColor="#64748B"
+                                        placeholderTextColor="#94A3B8"
                                         value={cAdminNombre}
                                         onChangeText={setCAdminNombre}
                                     />
@@ -516,7 +516,7 @@ export default function ControlResidencialScreen() {
                                     <TextInput
                                         style={styles.input}
                                         placeholder="809-000-0000"
-                                        placeholderTextColor="#64748B"
+                                        placeholderTextColor="#94A3B8"
                                         value={cAdminTel}
                                         onChangeText={setCAdminTel}
                                     />
@@ -529,7 +529,7 @@ export default function ControlResidencialScreen() {
                                     <TextInput
                                         style={styles.input}
                                         placeholder="ej: admin_jardines"
-                                        placeholderTextColor="#64748B"
+                                        placeholderTextColor="#94A3B8"
                                         autoCapitalize="none"
                                         value={cAdminUser}
                                         onChangeText={setCAdminUser}
@@ -540,7 +540,7 @@ export default function ControlResidencialScreen() {
                                     <TextInput
                                         style={styles.input}
                                         placeholder="Mín. 4 caracteres"
-                                        placeholderTextColor="#64748B"
+                                        placeholderTextColor="#94A3B8"
                                         autoCapitalize="none"
                                         value={cAdminPass}
                                         onChangeText={setCAdminPass}
@@ -576,8 +576,8 @@ export default function ControlResidencialScreen() {
                                 <Text style={styles.modalTitle}>Editar Residencial #{editando?.id}</Text>
                                 <Text style={styles.modalSub}>Actualiza ficha operativa y suscripción SaaS</Text>
                             </View>
-                            <TouchableOpacity onPress={() => setEditando(null)}>
-                                <Feather name="x" size={20} color="#94A3B8" />
+                            <TouchableOpacity style={styles.modalCloseBtn} onPress={() => setEditando(null)}>
+                                <Feather name="x" size={18} color="#475569" />
                             </TouchableOpacity>
                         </View>
 
@@ -646,7 +646,7 @@ export default function ControlResidencialScreen() {
                                     <TextInput
                                         style={styles.input}
                                         placeholder="2026-12-31"
-                                        placeholderTextColor="#64748B"
+                                        placeholderTextColor="#94A3B8"
                                         value={eVencimiento}
                                         onChangeText={setEVencimiento}
                                     />
@@ -676,14 +676,14 @@ export default function ControlResidencialScreen() {
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#0B0E14' },
+    container: { flex: 1, backgroundColor: '#F8FBFF' },
     content: { padding: 26, paddingBottom: 60, maxWidth: 1380, width: '100%', alignSelf: 'center', gap: 18 },
     headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 },
-    kicker: { color: '#818CF8', fontSize: 11, fontWeight: '800', letterSpacing: 1, marginBottom: 4 },
-    title: { color: '#F8FAFC', fontSize: 26, fontWeight: '900' },
-    subtitle: { color: '#94A3B8', fontSize: 13, marginTop: 3 },
+    kicker: { color: '#2563EB', fontSize: 11, fontWeight: '800', letterSpacing: 1, marginBottom: 4 },
+    title: { color: '#0F172A', fontSize: 26, fontWeight: '900' },
+    subtitle: { color: '#64748B', fontSize: 13, marginTop: 3 },
     primaryBtn: {
-        backgroundColor: '#4F46E5',
+        backgroundColor: '#2563EB',
         paddingHorizontal: 16,
         paddingVertical: 11,
         borderRadius: 11,
@@ -696,63 +696,70 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 10,
-        backgroundColor: '#121722',
+        backgroundColor: '#FFFFFF',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
         borderRadius: 12,
         height: 46,
         paddingHorizontal: 14,
     },
-    searchInput: { flex: 1, height: '100%', color: '#F8FAFC', fontSize: 13.5, outlineStyle: 'none' } as any,
+    searchInput: { flex: 1, height: '100%', color: '#0F172A', fontSize: 13.5, outlineStyle: 'none' } as any,
     grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 16 },
     card: {
         width: 340,
         flexGrow: 1,
         maxWidth: 430,
-        backgroundColor: '#121722',
+        backgroundColor: '#FFFFFF',
         borderRadius: 18,
         padding: 20,
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#E2E8F0',
+        shadowColor: '#0F172A',
+        shadowOpacity: 0.04,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 3 },
+        elevation: 2,
     },
     cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
     iconBox: {
         width: 42,
         height: 42,
         borderRadius: 12,
-        backgroundColor: 'rgba(99,102,241,0.16)',
+        backgroundColor: '#DBEAFE',
+        borderWidth: 1,
+        borderColor: '#BFDBFE',
         alignItems: 'center',
         justifyContent: 'center',
     },
     planBadge: {
-        backgroundColor: 'rgba(56,189,248,0.14)',
+        backgroundColor: '#E0F2FE',
         paddingHorizontal: 9,
         paddingVertical: 4,
         borderRadius: 8,
     },
-    planBadgeTxt: { color: '#38BDF8', fontSize: 10.5, fontWeight: '800' },
+    planBadgeTxt: { color: '#0284C7', fontSize: 10.5, fontWeight: '800' },
     stateBadge: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8 },
     stateBadgeTxt: { fontSize: 10.5, fontWeight: '800' },
-    cardName: { color: '#F8FAFC', fontSize: 17, fontWeight: '800' },
-    cardMeta: { color: '#94A3B8', fontSize: 12.5, marginTop: 2, marginBottom: 14 },
+    cardName: { color: '#0F172A', fontSize: 17, fontWeight: '900' },
+    cardMeta: { color: '#64748B', fontSize: 12.5, marginTop: 2, marginBottom: 14 },
     statsStrip: {
         flexDirection: 'row',
         gap: 8,
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderRadius: 12,
         padding: 12,
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#E2E8F0',
         marginBottom: 10,
     },
     miniStat: { flex: 1 },
     miniStatLbl: { color: '#64748B', fontSize: 10.5, fontWeight: '700' },
-    miniStatVal: { color: '#F8FAFC', fontSize: 13.5, fontWeight: '800', marginTop: 2 },
+    miniStatVal: { color: '#0F172A', fontSize: 13.5, fontWeight: '800', marginTop: 2 },
     suscMeta: { color: '#64748B', fontSize: 11.5, marginBottom: 14 },
     actionsRow: { flexDirection: 'row', gap: 8 },
     auditBtn: {
         flex: 1,
-        backgroundColor: '#4F46E5',
+        backgroundColor: '#2563EB',
         paddingVertical: 10,
         borderRadius: 10,
         flexDirection: 'row',
@@ -764,15 +771,15 @@ const styles = StyleSheet.create({
     secBtn: {
         width: 40,
         borderRadius: 10,
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
         alignItems: 'center',
         justifyContent: 'center',
     },
     backdrop: {
         flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.72)',
+        backgroundColor: 'rgba(15,23,42,0.55)',
         justifyContent: 'center',
         alignItems: 'center',
         padding: 20,
@@ -781,11 +788,11 @@ const styles = StyleSheet.create({
         width: '100%',
         maxWidth: 520,
         maxHeight: '90%',
-        backgroundColor: '#111827',
+        backgroundColor: '#FFFFFF',
         borderRadius: 20,
         padding: 24,
         borderWidth: 1,
-        borderColor: '#1F2937',
+        borderColor: '#E2E8F0',
     },
     modalHeader: {
         flexDirection: 'row',
@@ -793,19 +800,27 @@ const styles = StyleSheet.create({
         alignItems: 'flex-start',
         marginBottom: 14,
     },
-    modalTitle: { color: '#F8FAFC', fontSize: 18, fontWeight: '800' },
-    modalSub: { color: '#94A3B8', fontSize: 12, marginTop: 2 },
-    sectionLbl: { color: '#818CF8', fontSize: 11.5, fontWeight: '800', marginTop: 8, marginBottom: 8, letterSpacing: 0.4 },
-    label: { color: '#CBD5E1', fontSize: 12, fontWeight: '700', marginBottom: 5 },
+    modalTitle: { color: '#0F172A', fontSize: 18, fontWeight: '900' },
+    modalSub: { color: '#64748B', fontSize: 12, marginTop: 2 },
+    modalCloseBtn: {
+        width: 34,
+        height: 34,
+        borderRadius: 17,
+        backgroundColor: '#F1F5F9',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    sectionLbl: { color: '#2563EB', fontSize: 11.5, fontWeight: '800', marginTop: 8, marginBottom: 8, letterSpacing: 0.4 },
+    label: { color: '#334155', fontSize: 12, fontWeight: '700', marginBottom: 5 },
     row2: { flexDirection: 'row', gap: 10 },
     input: {
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
         borderRadius: 10,
         height: 42,
         paddingHorizontal: 12,
-        color: '#F8FAFC',
+        color: '#0F172A',
         fontSize: 13.5,
         marginBottom: 12,
         outlineStyle: 'none',
@@ -815,26 +830,26 @@ const styles = StyleSheet.create({
         paddingHorizontal: 12,
         paddingVertical: 8,
         borderRadius: 10,
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
     },
-    chipActive: { backgroundColor: '#4F46E5', borderColor: '#4F46E5' },
-    chipTxt: { color: '#94A3B8', fontSize: 11.5, fontWeight: '800' },
+    chipActive: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
+    chipTxt: { color: '#475569', fontSize: 11.5, fontWeight: '800' },
     modalFooter: { flexDirection: 'row', gap: 10, marginTop: 12 },
     cancelBtn: {
         flex: 1,
         paddingVertical: 12,
         borderRadius: 10,
-        backgroundColor: '#1E293B',
+        backgroundColor: '#F1F5F9',
         alignItems: 'center',
     },
-    cancelTxt: { color: '#CBD5E1', fontSize: 13, fontWeight: '700' },
+    cancelTxt: { color: '#475569', fontSize: 13, fontWeight: '700' },
     saveBtn: {
         flex: 1.5,
         paddingVertical: 12,
         borderRadius: 10,
-        backgroundColor: '#4F46E5',
+        backgroundColor: '#2563EB',
         alignItems: 'center',
     },
     saveTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },

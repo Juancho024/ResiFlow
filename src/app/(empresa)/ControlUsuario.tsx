@@ -208,10 +208,10 @@ export default function ControlUsuarioScreen() {
 
     const colorRol = (rol: string) => {
         const r = rol.toUpperCase();
-        if (r === 'ADMIN') return { bg: 'rgba(99,102,241,0.18)', txt: '#A5B4FC' };
-        if (r === 'INQUILINO') return { bg: 'rgba(245,158,11,0.18)', txt: '#FBBF24' };
-        if (r === 'SEGURIDAD') return { bg: 'rgba(20,184,166,0.18)', txt: '#2DD4BF' };
-        return { bg: 'rgba(56,189,248,0.16)', txt: '#38BDF8' };
+        if (r === 'ADMIN') return { bg: '#DBEAFE', txt: '#1D4ED8' };
+        if (r === 'INQUILINO') return { bg: '#FEF3C7', txt: '#B45309' };
+        if (r === 'SEGURIDAD') return { bg: '#CCFBF1', txt: '#0F766E' };
+        return { bg: '#E0F2FE', txt: '#0369A1' };
     };
 
     return (
@@ -261,7 +261,7 @@ export default function ControlUsuarioScreen() {
                     <TextInput
                         style={styles.searchInput}
                         placeholder="Buscar por nombre, @usuario, apto, teléfono o residencial..."
-                        placeholderTextColor="#64748B"
+                        placeholderTextColor="#94A3B8"
                         value={busqueda}
                         onChangeText={setBusqueda}
                     />
@@ -285,17 +285,17 @@ export default function ControlUsuarioScreen() {
             </View>
 
             {cargando ? (
-                <ActivityIndicator size="large" color="#6366F1" style={{ marginTop: 40 }} />
+                <ActivityIndicator size="large" color="#2563EB" style={{ marginTop: 40 }} />
             ) : (
                 <View style={styles.tableCard}>
                     <ScrollView horizontal showsHorizontalScrollIndicator={true}>
                         <View style={{ minWidth: 980, width: '100%' }}>
                             <View style={styles.thRow}>
                                 <Text style={[styles.th, { width: 220 }]}>USUARIO</Text>
-                                <Text style={[styles.th, { width: 210 }]}>RESIDENCIAL / APTO</Text>
-                                <Text style={[styles.th, { width: 120 }]}>ROL</Text>
-                                <Text style={[styles.th, { width: 130 }]}>TELÉFONO</Text>
-                                <Text style={[styles.th, { width: 100 }]}>ESTADO</Text>
+                                <Text style={[styles.th, { width: 240 }]}>RESIDENCIAL / APTO</Text>
+                                <Text style={[styles.th, { width: 200 }]}>ROL</Text>
+                                <Text style={[styles.th, { width: 250 }]}>TELÉFONO</Text>
+                                <Text style={[styles.th, { width: 300 }]}>ESTADO</Text>
                                 <Text style={[styles.th, { flex: 1, textAlign: 'right' }]}>ACCIONES</Text>
                             </View>
 
@@ -314,36 +314,34 @@ export default function ControlUsuarioScreen() {
                                                 <Text style={styles.tdUser} numberOfLines={1}>@{u.username}</Text>
                                             </View>
 
-                                            <View style={{ width: 210, paddingRight: 10 }}>
+                                            <View style={{ width: 240, paddingRight: 10 }}>
                                                 <Text style={styles.td} numberOfLines={1}>{u.nombreResidencial}</Text>
                                                 <Text style={styles.tdSub}>Unidad: {u.numApto || 'N/A'}</Text>
                                             </View>
 
-                                            <View style={{ width: 120 }}>
+                                            <View style={{ width: 200 }}>
                                                 <View style={[styles.badge, { backgroundColor: cr.bg }]}>
                                                     <Text style={[styles.badgeTxt, { color: cr.txt }]}>{u.rol}</Text>
                                                 </View>
                                             </View>
 
-                                            <Text style={[styles.td, { width: 130 }]} numberOfLines={1}>
+                                            <Text style={[styles.td, { width: 250 }]} numberOfLines={1}>
                                                 {u.telefono || 'Sin teléfono'}
                                             </Text>
 
-                                            <View style={{ width: 100 }}>
+                                            <View style={{ width: 150 }}>
                                                 <View
                                                     style={[
                                                         styles.badge,
                                                         {
-                                                            backgroundColor: activo
-                                                                ? 'rgba(16,185,129,0.14)'
-                                                                : 'rgba(239,68,68,0.16)',
+                                                            backgroundColor: activo ? '#D1FAE5' : '#FEE2E2',
                                                         },
                                                     ]}
                                                 >
                                                     <Text
                                                         style={[
                                                             styles.badgeTxt,
-                                                            { color: activo ? '#34D399' : '#F87171' },
+                                                            { color: activo ? '#047857' : '#DC2626' },
                                                         ]}
                                                     >
                                                         {u.estado || 'ACTIVO'}
@@ -366,13 +364,13 @@ export default function ControlUsuarioScreen() {
                                                     </TouchableOpacity>
                                                 )}
                                                 <TouchableOpacity style={styles.iconBtn} onPress={() => abrirEditar(u)}>
-                                                    <Feather name="edit-2" size={14} color="#CBD5E1" />
+                                                    <Feather name="edit-2" size={14} color="#475569" />
                                                 </TouchableOpacity>
                                                 <TouchableOpacity
-                                                    style={[styles.iconBtn, { borderColor: 'rgba(239,68,68,0.35)' }]}
+                                                    style={[styles.iconBtn, { backgroundColor: '#FEF2F2', borderColor: '#FECACA' }]}
                                                     onPress={() => confirmarEliminarUsuario(u)}
                                                 >
-                                                    <Feather name="trash-2" size={14} color="#F87171" />
+                                                    <Feather name="trash-2" size={14} color="#DC2626" />
                                                 </TouchableOpacity>
                                             </View>
                                         </View>
@@ -399,8 +397,8 @@ export default function ControlUsuarioScreen() {
                                         : 'Si creas un PROPIETARIO se crea su ficha de apartamento automáticamente'}
                                 </Text>
                             </View>
-                            <TouchableOpacity onPress={() => setModalVisible(false)}>
-                                <Feather name="x" size={20} color="#94A3B8" />
+                            <TouchableOpacity style={styles.modalCloseBtn} onPress={() => setModalVisible(false)}>
+                                <Feather name="x" size={18} color="#475569" />
                             </TouchableOpacity>
                         </View>
 
@@ -443,7 +441,7 @@ export default function ControlUsuarioScreen() {
                                     <TextInput
                                         style={styles.input}
                                         placeholder="Ej: María Gómez"
-                                        placeholderTextColor="#64748B"
+                                        placeholderTextColor="#94A3B8"
                                         value={fNombre}
                                         onChangeText={setFNombre}
                                     />
@@ -453,7 +451,7 @@ export default function ControlUsuarioScreen() {
                                     <TextInput
                                         style={styles.input}
                                         placeholder="A-1"
-                                        placeholderTextColor="#64748B"
+                                        placeholderTextColor="#94A3B8"
                                         autoCapitalize="characters"
                                         value={fApto}
                                         onChangeText={setFApto}
@@ -467,7 +465,7 @@ export default function ControlUsuarioScreen() {
                                     <TextInput
                                         style={styles.input}
                                         placeholder="ej: maria_a1"
-                                        placeholderTextColor="#64748B"
+                                        placeholderTextColor="#94A3B8"
                                         autoCapitalize="none"
                                         value={fUsername}
                                         onChangeText={setFUsername}
@@ -478,7 +476,7 @@ export default function ControlUsuarioScreen() {
                                     <TextInput
                                         style={styles.input}
                                         placeholder="809-000-0000"
-                                        placeholderTextColor="#64748B"
+                                        placeholderTextColor="#94A3B8"
                                         value={fTelefono}
                                         onChangeText={setFTelefono}
                                     />
@@ -491,7 +489,7 @@ export default function ControlUsuarioScreen() {
                             <TextInput
                                 style={styles.input}
                                 placeholder={editando ? 'Nueva contraseña opcional' : 'Mínimo 4 caracteres'}
-                                placeholderTextColor="#64748B"
+                                placeholderTextColor="#94A3B8"
                                 autoCapitalize="none"
                                 value={fPassword}
                                 onChangeText={setFPassword}
@@ -539,14 +537,14 @@ export default function ControlUsuarioScreen() {
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#0B0E14' },
+    container: { flex: 1, backgroundColor: '#F8FBFF' },
     content: { padding: 26, paddingBottom: 60, maxWidth: 1380, width: '100%', alignSelf: 'center', gap: 16 },
     headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 },
-    kicker: { color: '#38BDF8', fontSize: 11, fontWeight: '800', letterSpacing: 1, marginBottom: 4 },
-    title: { color: '#F8FAFC', fontSize: 26, fontWeight: '900' },
-    subtitle: { color: '#94A3B8', fontSize: 13, marginTop: 3 },
+    kicker: { color: '#0284C7', fontSize: 11, fontWeight: '800', letterSpacing: 1, marginBottom: 4 },
+    title: { color: '#0F172A', fontSize: 26, fontWeight: '900' },
+    subtitle: { color: '#64748B', fontSize: 13, marginTop: 3 },
     primaryBtn: {
-        backgroundColor: '#4F46E5',
+        backgroundColor: '#2563EB',
         paddingHorizontal: 16,
         paddingVertical: 11,
         borderRadius: 11,
@@ -556,17 +554,17 @@ const styles = StyleSheet.create({
     },
     primaryBtnTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
     filterBlock: { gap: 8 },
-    filterLabel: { color: '#94A3B8', fontSize: 11.5, fontWeight: '800' },
+    filterLabel: { color: '#475569', fontSize: 11.5, fontWeight: '800' },
     pill: {
         paddingHorizontal: 13,
         paddingVertical: 8,
         borderRadius: 999,
-        backgroundColor: '#121722',
+        backgroundColor: '#FFFFFF',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
     },
-    pillActive: { backgroundColor: '#4F46E5', borderColor: '#4F46E5' },
-    pillTxt: { color: '#94A3B8', fontSize: 12, fontWeight: '700' },
+    pillActive: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
+    pillTxt: { color: '#475569', fontSize: 12, fontWeight: '700' },
     searchRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center' },
     searchBar: {
         flex: 1,
@@ -574,48 +572,53 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 10,
-        backgroundColor: '#121722',
+        backgroundColor: '#FFFFFF',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
         borderRadius: 12,
         height: 44,
         paddingHorizontal: 14,
     },
-    searchInput: { flex: 1, height: '100%', color: '#F8FAFC', fontSize: 13, outlineStyle: 'none' } as any,
+    searchInput: { flex: 1, height: '100%', color: '#0F172A', fontSize: 13, outlineStyle: 'none' } as any,
     tableCard: {
-        backgroundColor: '#121722',
+        backgroundColor: '#FFFFFF',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#E2E8F0',
         borderRadius: 18,
         padding: 16,
+        shadowColor: '#0F172A',
+        shadowOpacity: 0.04,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 3 },
+        elevation: 2,
     },
     thRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F1F5F9',
         paddingVertical: 11,
         paddingHorizontal: 12,
         borderRadius: 10,
         marginBottom: 4,
     },
-    th: { color: '#64748B', fontSize: 10.5, fontWeight: '800', letterSpacing: 0.5 },
+    th: { color: '#475569', fontSize: 10.5, fontWeight: '800', letterSpacing: 0.5 },
     trRow: {
         flexDirection: 'row',
         alignItems: 'center',
         paddingVertical: 13,
         paddingHorizontal: 12,
         borderBottomWidth: 1,
-        borderBottomColor: '#1E293B',
+        borderBottomColor: '#E2E8F0',
     },
-    tdBold: { color: '#F8FAFC', fontSize: 13.5, fontWeight: '800' },
-    tdUser: { color: '#818CF8', fontSize: 12, fontWeight: '700', marginTop: 2 },
-    td: { color: '#E2E8F0', fontSize: 13, fontWeight: '600' },
+    tdBold: { color: '#0F172A', fontSize: 13.5, fontWeight: '800' },
+    tdUser: { color: '#2563EB', fontSize: 12, fontWeight: '700', marginTop: 2 },
+    td: { color: '#334155', fontSize: 13, fontWeight: '600' },
     tdSub: { color: '#64748B', fontSize: 11.5, marginTop: 2 },
     badge: { alignSelf: 'flex-start', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 7 },
     badgeTxt: { fontSize: 10.5, fontWeight: '800' },
     rowActions: { flex: 1, flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 7 },
     impersonateBtn: {
-        backgroundColor: '#4F46E5',
+        backgroundColor: '#2563EB',
         paddingHorizontal: 11,
         paddingVertical: 7,
         borderRadius: 8,
@@ -628,16 +631,16 @@ const styles = StyleSheet.create({
         width: 34,
         height: 34,
         borderRadius: 8,
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
         alignItems: 'center',
         justifyContent: 'center',
     },
     emptyTxt: { color: '#64748B', fontSize: 13, textAlign: 'center', paddingVertical: 28, fontStyle: 'italic' },
     backdrop: {
         flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.72)',
+        backgroundColor: 'rgba(15,23,42,0.55)',
         justifyContent: 'center',
         alignItems: 'center',
         padding: 20,
@@ -646,25 +649,33 @@ const styles = StyleSheet.create({
         width: '100%',
         maxWidth: 500,
         maxHeight: '90%',
-        backgroundColor: '#111827',
+        backgroundColor: '#FFFFFF',
         borderRadius: 20,
         padding: 24,
         borderWidth: 1,
-        borderColor: '#1F2937',
+        borderColor: '#E2E8F0',
     },
     modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 },
-    modalTitle: { color: '#F8FAFC', fontSize: 18, fontWeight: '800' },
-    modalSub: { color: '#94A3B8', fontSize: 12, marginTop: 2 },
-    label: { color: '#CBD5E1', fontSize: 12, fontWeight: '700', marginBottom: 5 },
+    modalTitle: { color: '#0F172A', fontSize: 18, fontWeight: '900' },
+    modalSub: { color: '#64748B', fontSize: 12, marginTop: 2 },
+    modalCloseBtn: {
+        width: 34,
+        height: 34,
+        borderRadius: 17,
+        backgroundColor: '#F1F5F9',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    label: { color: '#334155', fontSize: 12, fontWeight: '700', marginBottom: 5 },
     row2: { flexDirection: 'row', gap: 10 },
     input: {
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
         borderRadius: 10,
         height: 42,
         paddingHorizontal: 12,
-        color: '#F8FAFC',
+        color: '#0F172A',
         fontSize: 13.5,
         marginBottom: 12,
         outlineStyle: 'none',
@@ -674,15 +685,15 @@ const styles = StyleSheet.create({
         paddingHorizontal: 11,
         paddingVertical: 7,
         borderRadius: 9,
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
     },
-    chipActive: { backgroundColor: '#4F46E5', borderColor: '#4F46E5' },
-    chipTxt: { color: '#94A3B8', fontSize: 11.5, fontWeight: '800' },
+    chipActive: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
+    chipTxt: { color: '#475569', fontSize: 11.5, fontWeight: '800' },
     modalFooter: { flexDirection: 'row', gap: 10, marginTop: 10 },
-    cancelBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, backgroundColor: '#1E293B', alignItems: 'center' },
-    cancelTxt: { color: '#CBD5E1', fontSize: 13, fontWeight: '700' },
-    saveBtn: { flex: 1.5, paddingVertical: 12, borderRadius: 10, backgroundColor: '#4F46E5', alignItems: 'center' },
+    cancelBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, backgroundColor: '#F1F5F9', alignItems: 'center' },
+    cancelTxt: { color: '#475569', fontSize: 13, fontWeight: '700' },
+    saveBtn: { flex: 1.5, paddingVertical: 12, borderRadius: 10, backgroundColor: '#2563EB', alignItems: 'center' },
     saveTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
 });

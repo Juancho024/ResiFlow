@@ -8,6 +8,7 @@ import {
     Modal,
     ScrollView,
     Platform,
+    Image,
 } from 'react-native';
 import { Slot, useRouter, usePathname } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -76,7 +77,7 @@ export default function AdminLayout() {
             return;
         }
         if (current.rol === 'EMPRESA') {
-            router.replace('/(empresa)/dashboard');
+            router.replace('/(empresa)/MasterDashboard');
             return;
         }
 
@@ -279,8 +280,12 @@ export default function AdminLayout() {
                 >
                     <View>
                         <View style={styles.brandBox}>
-                            <View style={[styles.logoIcon, { backgroundColor: colors.primary }]}>
-                                <MaterialCommunityIcons name="office-building-cog" size={24} color="#FFFFFF" />
+                            <View style={styles.loginLogoBox}>
+                                <Image
+                                    source={require('../../assets/images/systemmanager_sinfondo.png')}
+                                    style={{ width: 32, height: 32 }}
+                                    resizeMode="contain"
+                                />
                             </View>
                             <View style={{ flex: 1 }}>
                                 <Text style={[styles.brandTitle, { color: colors.text }]}>ResiFlow</Text>
@@ -553,4 +558,14 @@ const styles = StyleSheet.create({
     notifItemTitle: { fontSize: 13, fontWeight: '700' },
     notifItemSub: { fontSize: 12, marginTop: 2, lineHeight: 16 },
     notifItemTime: { fontSize: 11, marginTop: 6, fontWeight: '600' },
+    loginLogoBox: {
+        width: 48,
+        height: 48,
+        borderRadius: 14,
+        backgroundColor: '#EFF6FF',
+        borderWidth: 1,
+        borderColor: '#BFDBFE',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
 });

@@ -11,9 +11,11 @@ import {
     TextInput,
     ActivityIndicator,
     Platform,
+    KeyboardAvoidingView,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ResiAlert, SessionStore } from './(auth)/login';
 
 const API_MASTER = 'https://www.jrtechnology.duckdns.org/resiflow-master/api/master';
@@ -36,80 +38,86 @@ const formatRD = (valor: number | string | null | undefined) =>
 const MODULOS_RESIFLOW = [
     {
         icon: 'dollar-sign',
-        color: '#818CF8',
-        bg: 'rgba(99,102,241,0.14)',
+        color: '#2563EB',
+        bg: '#DBEAFE',
+        border: '#BFDBFE',
         titulo: '1. Finanzas, Transferencias Divididas y PDF',
         resumen: 'Control contable separado para Mantenimiento, Servicios Extraordinarios y Gas GLP.',
         detalles: [
-            'Divide 1 sola transferencia y 1 solo voucher en múltiples conceptos (mantenimiento + reparaciones + gas) sin dañar balances.',
-            'Generación automática de borrador de cuota el día 1 de cada mes con soporte para cuota base personalizada por apto.',
-            'Exportador PDF profesional de vouchers filtrado por propietario (uno o todos), subcuenta y fechas.',
-            'Subcuentas aisladas: las reparaciones puntuales nunca contaminan el balance histórico de mantenimiento.',
+            'Divide 1 sola transferencia y 1 solo voucher en múltiples conceptos sin dañar los balances.',
+            'Generación automática del borrador de cuota el día 1 de cada mes con cuota personalizada por apto.',
+            'Exportador PDF profesional de vouchers filtrado por propietario, subcuenta y rango de fechas.',
+            'Subcuentas aisladas: las reparaciones puntuales nunca contaminan el balance de mantenimiento.',
         ],
     },
     {
         icon: 'cpu',
-        color: '#34D399',
-        bg: 'rgba(16,185,129,0.14)',
+        color: '#059669',
+        bg: '#D1FAE5',
+        border: '#A7F3D0',
         titulo: '2. Asistente IA Conciliador (Voz, Foto y Texto)',
-        resumen: 'Explícale un pago por voz o foto del voucher y la IA prepara el desglose exacto.',
+        resumen: 'Explícale un pago por voz o sube la foto del voucher y la IA prepara el desglose.',
         detalles: [
-            'Escanea comprobantes bancarios con visión IA y empareja automáticamente cada monto con los cargos pendientes.',
-            'Responde al instante balances consolidados, morosos, consumo de gas y paquetes en recepción.',
-            'Confirmación visual obligatoria antes de guardar en base de datos para cero errores contables.',
-            'Disponible tanto para administradores como para propietarios e inquilinos (respetando la privacidad).',
+            'Escanea comprobantes bancarios con visión IA y empareja cada monto con cargos pendientes.',
+            'Responde al instante balances consolidados, morosos, consumo de gas y paquetes en garita.',
+            'Confirmación visual obligatoria antes de guardar en base de datos para cero errores.',
+            'Disponible para administradores, propietarios e inquilinos respetando la privacidad.',
         ],
     },
     {
         icon: 'key',
-        color: '#FBBF24',
-        bg: 'rgba(245,158,11,0.14)',
-        titulo: '3. Portal de Propietarios, Inquilinos y Alquiler Privado',
-        resumen: 'Cada propietario crea su inquilino y gestiona su renta mensual con privacidad total.',
+        color: '#D97706',
+        bg: '#FEF3C7',
+        border: '#FDE68A',
+        titulo: '3. Propietarios, Inquilinos y Alquiler Privado',
+        resumen: 'Cada dueño crea su inquilino y controla su renta mensual con privacidad absoluta.',
         detalles: [
-            'El propietario puede crear, editar o revocar el usuario de su inquilino directamente desde su app.',
-            'Módulo de Alquiler 100% privado entre Propietario e Inquilino: el administrador del condominio nunca ve ese dinero.',
-            'Interruptor de autorización opcional para permitir que el inquilino vea y pague el mantenimiento al administrador.',
+            'El propietario crea, edita o revoca la cuenta de su inquilino directo desde la app.',
+            'Módulo de Alquiler 100% privado entre Propietario e Inquilino: el administrador nunca lo ve.',
+            'Interruptor opcional para autorizar al inquilino a ver y pagar el mantenimiento.',
             'Historial de recibos de alquiler separado con validación y exportación en PDF.',
         ],
     },
     {
         icon: 'shield',
-        color: '#38BDF8',
-        bg: 'rgba(56,189,248,0.14)',
+        color: '#0284C7',
+        bg: '#E0F2FE',
+        border: '#BAE6FD',
         titulo: '4. Portería QR, Paquetería con PIN y Reservas',
-        resumen: 'Seguridad moderna en garita sin cuadernos de papel ni llamadas innecesarias.',
+        resumen: 'Seguridad moderna en recepción sin cuadernos de papel ni llamadas innecesarias.',
         detalles: [
-            'Reservas de áreas comunes (Gazebo, Piscina, Salón) con validación automática de choques de horario.',
-            'Pases QR temporales para visitantes y huéspedes de Airbnb con vencimiento automático y escáner real en portería.',
-            'Control de paquetería con foto, notificación Push inmediata y PIN único de 4 dígitos para retirar.',
+            'Reservas de áreas comunes (Gazebo, Piscina, Salón) con validación automática de choques.',
+            'Pases QR temporales para visitas y huéspedes de Airbnb con escáner real en portería.',
+            'Control de paquetería con foto, notificación Push inmediata y PIN único de 4 dígitos.',
             'Bitácora digital de visitas manuales con registro de entrada, placa y salida.',
         ],
     },
     {
         icon: 'check-square',
-        color: '#A78BFA',
-        bg: 'rgba(139,92,246,0.14)',
-        titulo: '5. Comunidad, Asambleas y Documentos Oficiales',
+        color: '#7C3AED',
+        bg: '#EDE9FE',
+        border: '#DDD6FE',
+        titulo: '5. Comunidad, Asambleas y Documentos',
         resumen: 'Transparencia total en votaciones, averías, reglamentos y emergencias.',
         detalles: [
-            'Votaciones de asamblea en vivo: 1 voto definitivo por apartamento, opción "solo al día" y acta PDF.',
+            'Votaciones de asamblea en vivo: 1 voto por apartamento, filtro "solo al día" y acta PDF.',
             'Muro oficial de avisos administrativos y tickets de averías con seguimiento de estado.',
-            'Repositorio de documentos (reglamentos, pólizas, actas) y directorio de emergencias con llamada/WhatsApp.',
+            'Repositorio de documentos oficiales (reglamentos, pólizas, actas) y directorio de emergencia.',
             'Notificaciones Push en tiempo real (Android, iOS y Web) para cada evento relevante.',
         ],
     },
     {
         icon: 'layers',
-        color: '#F472B6',
-        bg: 'rgba(236,72,153,0.14)',
-        titulo: '6. Arquitectura Multi-Tenant Segura y Multiplataforma',
-        resumen: 'Diseñado desde cero para administrar desde 1 torre hasta decenas de residenciales.',
+        color: '#0F766E',
+        bg: '#CCFBF1',
+        border: '#99F6E4',
+        titulo: '6. Arquitectura Segura y Multiplataforma',
+        resumen: 'Diseñado desde cero para administrar desde 1 torre pequeña hasta grandes complejos.',
         detalles: [
-            'Aislamiento estricto por residencial con autenticación JWT y roles separados (Admin, Propietario, Inquilino, Seguridad).',
-            'Disponible en Web, Android, iOS y Escritorio sincronizados contra PostgreSQL 18 en la nube.',
+            'Aislamiento estricto por residencial con autenticación JWT y roles bien separados.',
+            'Disponible en Web, Android, iOS y Escritorio sincronizados en tiempo real en la nube.',
             'Registro de auditoría inmutable (Activity Log) de cada pago, cuota, usuario y ajuste.',
-            'Soporte local en República Dominicana y precios transparentes en pesos dominicanos (RD$).',
+            'Soporte local en República Dominicana y tarifas transparentes en pesos dominicanos (RD$).',
         ],
     },
 ];
@@ -119,48 +127,55 @@ const PASOS_ONBOARDING = [
         num: '01',
         titulo: 'Registra tu residencial',
         tiempo: '1 minuto',
-        desc: 'Ingresa el nombre del condominio, tus torres/bloques, cantidad de apartamentos y elige tu plan inicial sin tarjeta de crédito.',
+        bg: '#EFF6FF',
+        color: '#2563EB',
+        desc: 'Ingresa el nombre del condominio, torres o bloques, cantidad de apartamentos y elige tu plan sin tarjeta.',
     },
     {
         num: '02',
-        titulo: 'Crea tu cuenta de Administrador',
-        tiempo: '30 segundos',
-        desc: 'Define tu usuario y contraseña de encargado. Al instante se activa tu espacio aislado con 14 días de prueba gratis.',
+        titulo: 'Crea tu acceso Admin',
+        tiempo: '30 seg',
+        bg: '#ECFDF5',
+        color: '#059669',
+        desc: 'Define tu usuario y contraseña de encargado. Al instante se activa tu espacio privado en prueba gratis.',
     },
     {
         num: '03',
-        titulo: 'Agrega tus apartamentos y cuota',
+        titulo: 'Agrega tus apartamentos',
         tiempo: '5 minutos',
-        desc: 'Registra tus propietarios (con cuota general o personalizada) y publica la cuota mensual o cargos extraordinarios.',
+        bg: '#F0F9FF',
+        color: '#0284C7',
+        desc: 'Registra tus propietarios (con cuota general o personalizada) y publica la cuota mensual o cargos extra.',
     },
     {
         num: '04',
-        titulo: 'Comparte la app con tus vecinos',
+        titulo: 'Comparte con vecinos',
         tiempo: '¡Listo!',
-        desc: 'Cada residente entra con su usuario para ver su balance en tiempo real, subir vouchers, reservar áreas y recibir paquetes.',
+        bg: '#F5F3FF',
+        color: '#7C3AED',
+        desc: 'Cada residente entra con su cuenta para ver balances, subir vouchers, reservar áreas y retirar paquetes.',
     },
 ];
 
-const BENEFICIOS_POR_PLAN: Record<string, { tag: string; color: string; desc: string; items: string[] }> = {
+const ESTILO_PLAN: Record<string, { tag: string; color: string; softBg: string; desc: string; extras: string[] }> = {
     BASICO: {
         tag: 'IDEAL PARA TORRES PEQUEÑAS',
-        color: '#38BDF8',
-        desc: 'Perfecto para edificios y residenciales de hasta 16 unidades que quieren dejar Excel y los chats desordenados.',
-        items: [
-            'Hasta 16 apartamentos / unidades',
+        color: '#0284C7',
+        softBg: '#E0F2FE',
+        desc: 'Perfecto para edificios y residenciales pequeños que quieren dejar Excel y los chats desordenados.',
+        extras: [
             'Mantenimiento, Gas GLP y Servicios Extraordinarios',
             'Pagos divididos + Exportador PDF de Vouchers',
             'Portal Web y Móvil para Admin y Propietarios',
-            'Avisos, averías, documentos y emergencias',
-            '14 días de prueba gratis sin tarjeta',
+            'Avisos, averías, documentos y directorio de emergencias',
         ],
     },
     PRO: {
         tag: 'MÁS POPULAR EN RD',
-        color: '#34D399',
-        desc: 'La experiencia completa para residenciales modernos con portería QR, inquilinos, asambleas y asistente IA.',
-        items: [
-            'Hasta 45 apartamentos / unidades',
+        color: '#059669',
+        softBg: '#D1FAE5',
+        desc: 'La experiencia completa para residenciales modernos con portería QR, inquilinos, asambleas e IA.',
+        extras: [
             'Todo lo incluido en el plan Esencial',
             'Portal de Inquilinos + Alquiler Privado',
             'Asistente IA Conciliador (Voz, Foto y Texto)',
@@ -170,10 +185,10 @@ const BENEFICIOS_POR_PLAN: Record<string, { tag: string; color: string; desc: st
     },
     ENTERPRISE: {
         tag: 'COMPLEJOS Y ADMINISTRADORAS',
-        color: '#F59E0B',
-        desc: 'Pensado para grandes complejos habitacionales o administradoras con múltiples torres y alta operación.',
-        items: [
-            'Hasta 200 apartamentos / unidades',
+        color: '#2563EB',
+        softBg: '#DBEAFE',
+        desc: 'Pensado para complejos habitacionales grandes o administradoras con múltiples torres y alta operación.',
+        extras: [
             'Todo lo incluido en el plan Residencial Pro',
             'Múltiples cuentas de Administración y Seguridad',
             'Auditoría avanzada e historial extendido',
@@ -183,40 +198,24 @@ const BENEFICIOS_POR_PLAN: Record<string, { tag: string; color: string; desc: st
     },
 };
 
-const FAQS = [
-    {
-        q: '¿Cobran porcentaje sobre las cuotas de mantenimiento de nuestro residencial?',
-        a: 'No. ResiFlow cobra únicamente una tarifa mensual fija en pesos dominicanos (RD$). El 100% de los fondos del condominio se depositan directo en la cuenta bancaria del residencial.',
-    },
-    {
-        q: '¿El administrador puede ver los pagos de alquiler entre un propietario y su inquilino?',
-        a: 'Nunca. El módulo de alquiler está bloqueado a nivel de servidor para el administrador; es 100% privado entre el propietario y su inquilino. Si el propietario lo desea, puede activar un interruptor para que el inquilino pague el mantenimiento al condominio.',
-    },
-    {
-        q: '¿Qué pasa si un propietario transfiere en un solo depósito mantenimiento y una reparación?',
-        a: 'Con Pagos Divididos (y con la IA conciliadora) registras ese único voucher y repartes el dinero en las partidas que correspondan (Mantenimiento, Servicio Extraordinario, Gas GLP) sin duplicar fotos ni descuadrar balances.',
-    },
-    {
-        q: '¿Puedo empezar hoy mismo sin esperar a que un vendedor me active la cuenta?',
-        a: 'Sí. Al pulsar "Registrar mi Residencial" en esta misma página, tu condominio y tu cuenta de Administrador quedan creados al instante con 14 días de prueba gratis.',
-    },
-];
-
-const PLANES_FALLBACK: PlanSaasItem[] = [
-    { id: 1, codigo: 'BASICO', nombre: 'Residencial Esencial', precioMensual: 1500, maxUnidades: 16, diasPrueba: 14, diasGracia: 5, destacado: false, activo: true },
-    { id: 2, codigo: 'PRO', nombre: 'Residencial Pro', precioMensual: 2800, maxUnidades: 45, diasPrueba: 14, diasGracia: 5, destacado: true, activo: true },
-    { id: 3, codigo: 'ENTERPRISE', nombre: 'Torre / Complejo', precioMensual: 4900, maxUnidades: 200, diasPrueba: 14, diasGracia: 5, destacado: false, activo: true },
-];
-
 export default function InfoResiFlowScreen() {
     const router = useRouter();
+    const insets = useSafeAreaInsets();
     const { width } = useWindowDimensions();
-    const isDesktop = width >= 960;
+    const isMobile = width < 768;
+    const isTablet = width >= 768 && width < 1040;
+    const isDesktop = width >= 1040;
+
     const scrollRef = useRef<ScrollView>(null);
     const [sectionY, setSectionY] = useState<Record<string, number>>({});
+    const [menuMovilAbierto, setMenuMovilAbierto] = useState(false);
 
-    const [planes, setPlanes] = useState<PlanSaasItem[]>(PLANES_FALLBACK);
+    // Planes 100% desde PostgreSQL (sin precios hardcodeados)
+    const [planes, setPlanes] = useState<PlanSaasItem[]>([]);
+    const [cargandoPlanes, setCargandoPlanes] = useState(true);
+    const [errorPlanes, setErrorPlanes] = useState(false);
     const [diasPrueba, setDiasPrueba] = useState(14);
+    const [diasGracia, setDiasGracia] = useState(5);
 
     // Modal de Auto-Registro de Residencial
     const [modalRegistro, setModalRegistro] = useState(false);
@@ -237,24 +236,55 @@ export default function InfoResiFlowScreen() {
     const [rAdminTel, setRAdminTel] = useState('');
     const [rEmail, setREmail] = useState('');
 
+    const cargarPlanesDesdeBD = async () => {
+        setCargandoPlanes(true);
+        setErrorPlanes(false);
+        try {
+            const res = await fetch(`${API_MASTER}/public/info`, {
+                method: 'GET',
+                cache: 'no-store',
+                headers: { Accept: 'application/json' },
+            });
+            if (!res.ok) {
+                throw new Error(`HTTP ${res.status}`);
+            }
+            const data = await res.json();
+            const lista: PlanSaasItem[] = Array.isArray(data?.planes) ? data.planes : [];
+            setPlanes(lista);
+
+            if (data?.diasPruebaDefault != null) {
+                setDiasPrueba(Number(data.diasPruebaDefault));
+            } else if (lista[0]?.diasPrueba) {
+                setDiasPrueba(Number(lista[0].diasPrueba));
+            }
+
+            if (data?.diasGraciaDefault != null) {
+                setDiasGracia(Number(data.diasGraciaDefault));
+            } else if (lista[0]?.diasGracia) {
+                setDiasGracia(Number(lista[0].diasGracia));
+            }
+
+            if (lista.length > 0) {
+                const destacado = lista.find((p) => p.destacado) || lista[0];
+                setRPlan(destacado.codigo);
+            }
+        } catch (err) {
+            console.error('Error cargando planes desde BD Master:', err);
+            setErrorPlanes(true);
+        } finally {
+            setCargandoPlanes(false);
+        }
+    };
+
     useEffect(() => {
-        fetch(`${API_MASTER}/public/info`)
-            .then((r) => (r.ok ? r.json() : null))
-            .then((data) => {
-                if (data?.planes && Array.isArray(data.planes) && data.planes.length > 0) {
-                    setPlanes(data.planes);
-                }
-                if (data?.diasPruebaDefault) {
-                    setDiasPrueba(Number(data.diasPruebaDefault));
-                }
-            })
-            .catch(() => {});
+        void cargarPlanesDesdeBD();
     }, []);
 
     const scrollTo = (key: string) => {
+        setMenuMovilAbierto(false);
         const y = sectionY[key];
         if (typeof y === 'number' && scrollRef.current) {
-            scrollRef.current.scrollTo({ y: Math.max(0, y - 80), animated: true });
+            scrollRef.current.scrollTo({ y: Math.max(0, y - 76), animated: true });
         }
     };
 
@@ -263,9 +293,15 @@ export default function InfoResiFlowScreen() {
         setSectionY((prev) => ({ ...prev, [key]: y }));
     };
 
-    const abrirAutoRegistro = (codigoPlan = 'PRO') => {
+    const abrirAutoRegistro = (codigoPlan?: string) => {
+        setMenuMovilAbierto(false);
         setRegistroExitoso(null);
-        setRPlan(codigoPlan);
+        if (codigoPlan) {
+            setRPlan(codigoPlan);
+        } else if (planes.length > 0) {
+            const dest = planes.find((p) => p.destacado) || planes[0];
+            setRPlan(dest.codigo);
+        }
         setModalRegistro(true);
     };
 
@@ -345,11 +381,38 @@ export default function InfoResiFlowScreen() {
         router.replace('/(admin)/dashboard' as any);
     };
 
+    const faqs = [
+        {
+            q: '¿Cobran porcentaje sobre las cuotas de mantenimiento de nuestro residencial?',
+            a: 'No. ResiFlow cobra únicamente una tarifa mensual fija en pesos dominicanos (RD$). El 100% de los fondos del condominio se depositan directo en la cuenta bancaria del residencial.',
+        },
+        {
+            q: '¿El administrador puede ver los pagos de alquiler entre propietario e inquilino?',
+            a: 'Nunca. El módulo de alquiler está bloqueado a nivel de servidor para el administrador; es 100% privado entre dueño e inquilino. Si el dueño desea, puede activar el permiso para que su inquilino pague el mantenimiento.',
+        },
+        {
+            q: '¿Qué pasa si un propietario transfiere en un solo depósito mantenimiento y una reparación?',
+            a: 'Con Pagos Divididos (y con la IA conciliadora) registras ese único voucher y repartes el monto en las partidas correspondientes sin duplicar fotos ni descuadrar balances.',
+        },
+        {
+            q: '¿Cómo funcionan los días de prueba y qué pasa al vencer la mensualidad?',
+            a: `Al registrar tu residencial recibes ${diasPrueba} días de prueba gratis sin tarjeta. Luego cuentas con ${diasGracia} días de gracia después de la fecha de corte antes de pausar el acceso, sin perder nunca tus datos.`,
+        },
+    ];
+
+    const navLinks = [
+        { key: 'ecosistema', label: 'Módulos' },
+        { key: 'registro', label: 'Cómo iniciar' },
+        { key: 'planes', label: 'Planes RD$' },
+        { key: 'historia', label: 'Nosotros' },
+        { key: 'faq', label: 'FAQ' },
+    ];
+
     return (
         <View style={styles.page}>
-            {/* NAVBAR SUPERIOR */}
-            <View style={styles.navbar}>
-                <View style={styles.navInner}>
+            {/* NAVBAR CLARA Y RESPONSIVE */}
+            <View style={[styles.navbar, { paddingTop: Math.max(insets.top, 0) }]}>
+                <View style={[styles.navInner, isMobile && { paddingHorizontal: 14, height: 64 }]}>
                     <TouchableOpacity style={styles.navBrand} onPress={() => scrollTo('hero')}>
                         <View style={styles.navLogoBox}>
                             <Image
@@ -359,127 +422,180 @@ export default function InfoResiFlowScreen() {
                             />
                         </View>
                         <View>
-                            <Text style={styles.navBrandTitle}>ResiFlow</Text>
-                            <Text style={styles.navBrandSub}>by JR Technology S.R.L.</Text>
+                            <Text style={[styles.navBrandTitle, isMobile && { fontSize: 17 }]}>ResiFlow</Text>
+                            <Text style={styles.navBrandSub}>by JR Technology</Text>
                         </View>
                     </TouchableOpacity>
 
                     {isDesktop && (
                         <View style={styles.navLinks}>
-                            <TouchableOpacity onPress={() => scrollTo('ecosistema')} style={styles.navLinkBtn}>
-                                <Text style={styles.navLinkText}>Ecosistema</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity onPress={() => scrollTo('registro')} style={styles.navLinkBtn}>
-                                <Text style={styles.navLinkText}>Cómo iniciar</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity onPress={() => scrollTo('planes')} style={styles.navLinkBtn}>
-                                <Text style={styles.navLinkText}>Planes RD$</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity onPress={() => scrollTo('historia')} style={styles.navLinkBtn}>
-                                <Text style={styles.navLinkText}>Quién lo creó</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity onPress={() => scrollTo('faq')} style={styles.navLinkBtn}>
-                                <Text style={styles.navLinkText}>FAQ</Text>
-                            </TouchableOpacity>
+                            {navLinks.map((item) => (
+                                <TouchableOpacity
+                                    key={item.key}
+                                    onPress={() => scrollTo(item.key)}
+                                    style={styles.navLinkBtn}
+                                >
+                                    <Text style={styles.navLinkText}>{item.label}</Text>
+                                </TouchableOpacity>
+                            ))}
                         </View>
                     )}
 
                     <View style={styles.navActions}>
                         <TouchableOpacity
-                            style={styles.navSecondaryBtn}
+                            style={[styles.navSecondaryBtn, isMobile && { paddingHorizontal: 11, paddingVertical: 8 }]}
                             onPress={() => router.push('/(auth)/login')}
                         >
-                            <Text style={styles.navSecondaryText}>Iniciar Sesión</Text>
+                            <Text style={[styles.navSecondaryText, isMobile && { fontSize: 12.5 }]}>
+                                {isMobile ? 'Entrar' : 'Iniciar Sesión'}
+                            </Text>
                         </TouchableOpacity>
-                        <TouchableOpacity
-                            style={styles.navPrimaryBtn}
-                            onPress={() => abrirAutoRegistro('PRO')}
-                        >
-                            <Text style={styles.navPrimaryText}>Probar {diasPrueba} días gratis</Text>
-                            <Feather name="arrow-right" size={14} color="#FFFFFF" />
-                        </TouchableOpacity>
+
+                        {!isMobile ? (
+                            <TouchableOpacity
+                                style={styles.navPrimaryBtn}
+                                onPress={() => abrirAutoRegistro()}
+                            >
+                                <Text style={styles.navPrimaryText}>Probar {diasPrueba} días gratis</Text>
+                                <Feather name="arrow-right" size={14} color="#FFFFFF" />
+                            </TouchableOpacity>
+                        ) : (
+                            <TouchableOpacity
+                                style={styles.menuBtnMobile}
+                                onPress={() => setMenuMovilAbierto(!menuMovilAbierto)}
+                            >
+                                <Feather name={menuMovilAbierto ? 'x' : 'menu'} size={20} color="#1E293B" />
+                            </TouchableOpacity>
+                        )}
                     </View>
                 </View>
+
+                {/* MENÚ DESPLEGABLE PARA MÓVIL */}
+                {isMobile && menuMovilAbierto && (
+                    <View style={styles.mobileDropdown}>
+                        {navLinks.map((item) => (
+                            <TouchableOpacity
+                                key={item.key}
+                                style={styles.mobileMenuLink}
+                                onPress={() => scrollTo(item.key)}
+                            >
+                                <Text style={styles.mobileMenuLinkTxt}>{item.label}</Text>
+                                <Feather name="chevron-right" size={16} color="#94A3B8" />
+                            </TouchableOpacity>
+                        ))}
+                        <TouchableOpacity
+                            style={styles.mobileMenuCta}
+                            onPress={() => abrirAutoRegistro()}
+                        >
+                            <Text style={styles.mobileMenuCtaTxt}>Registrar mi Residencial Gratis</Text>
+                            <Feather name="arrow-right" size={15} color="#FFFFFF" />
+                        </TouchableOpacity>
+                    </View>
+                )}
             </View>
 
-            {/* CONTENIDO */}
-            <ScrollView ref={scrollRef} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={true}>
-                {/* 1. HERO */}
-                <View onLayout={registrarPosicion('hero')} style={styles.heroSection}>
-                    <View style={styles.heroBadge}>
-                        <Feather name="map-pin" size={13} color="#818CF8" />
-                        <Text style={styles.heroBadgeText}>
-                            DISEÑADO EN SANTIAGO DE LOS CABALLEROS · REPÚBLICA DOMINICANA
+            {/* CONTENIDO PRINCIPAL */}
+            <ScrollView
+                ref={scrollRef}
+                contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(insets.bottom + 36, 48) }]}
+                showsVerticalScrollIndicator={true}
+            >
+                {/* 1. HERO PASTEL AZUL/BLANCO */}
+                <View onLayout={registrarPosicion('hero')} style={styles.heroBand}>
+                    <View style={[styles.heroInner, isMobile && { paddingHorizontal: 18, paddingTop: 34, paddingBottom: 38 }]}>
+                        <View style={styles.heroBadge}>
+                            <Feather name="map-pin" size={13} color="#059669" />
+                            <Text style={styles.heroBadgeText}>
+                                {isMobile
+                                    ? 'HECHO EN SANTIAGO · REP. DOMINICANA'
+                                    : 'DISEÑADO EN SANTIAGO DE LOS CABALLEROS · REPÚBLICA DOMINICANA'}
+                            </Text>
+                        </View>
+
+                        <Text style={[styles.heroHeading, isMobile && styles.heroHeadingMobile]}>
+                            Administra tu residencial con claridad, orden y cero dolores de cabeza.
                         </Text>
-                    </View>
 
-                    <Text style={[styles.heroHeading, !isDesktop && { fontSize: 30, lineHeight: 38 }]}>
-                        La plataforma moderna para administrar residenciales y torres en República Dominicana.
-                    </Text>
+                        <Text style={[styles.heroSubheading, isMobile && styles.heroSubheadingMobile]}>
+                            ResiFlow reúne cuotas de mantenimiento, transferencias divididas, Gas GLP, portal privado de alquiler para propietarios e inquilinos, portería QR y un Asistente IA en una plataforma hecha para condominios en República Dominicana.
+                        </Text>
 
-                    <Text style={styles.heroSubheading}>
-                        ResiFlow unifica cuotas de mantenimiento, transferencias divididas, servicios extraordinarios, Gas GLP, portal privado de alquiler para propietarios e inquilinos, portería QR y un Asistente IA en una sola app rápida y transparente.
-                    </Text>
+                        <View style={[styles.heroCtaRow, isMobile && { flexDirection: 'column', width: '100%' }]}>
+                            <TouchableOpacity
+                                style={[styles.ctaPrimary, isMobile && { width: '100%', justifyContent: 'center' }]}
+                                onPress={() => abrirAutoRegistro()}
+                            >
+                                <Text style={styles.ctaPrimaryText}>Registrar mi Residencial Gratis</Text>
+                                <Feather name="arrow-right" size={17} color="#FFFFFF" />
+                            </TouchableOpacity>
 
-                    <View style={styles.heroCtaRow}>
-                        <TouchableOpacity style={styles.ctaPrimary} onPress={() => abrirAutoRegistro('PRO')}>
-                            <Text style={styles.ctaPrimaryText}>Registrar mi Residencial Gratis</Text>
-                            <Feather name="arrow-right" size={17} color="#FFFFFF" />
-                        </TouchableOpacity>
-
-                        <TouchableOpacity style={styles.ctaSecondary} onPress={() => scrollTo('planes')}>
-                            <Feather name="layers" size={16} color="#E2E8F0" />
-                            <Text style={styles.ctaSecondaryText}>Ver Planes RD$</Text>
-                        </TouchableOpacity>
-                    </View>
-
-                    <View style={styles.metricsStrip}>
-                        <View style={styles.metricCard}>
-                            <Text style={styles.metricValue}>0%</Text>
-                            <Text style={styles.metricLabel}>Comisión sobre cuotas</Text>
+                            <TouchableOpacity
+                                style={[styles.ctaSecondary, isMobile && { width: '100%', justifyContent: 'center' }]}
+                                onPress={() => scrollTo('planes')}
+                            >
+                                <Feather name="layers" size={16} color="#1E40AF" />
+                                <Text style={styles.ctaSecondaryText}>Ver Planes en RD$</Text>
+                            </TouchableOpacity>
                         </View>
-                        <View style={styles.metricCard}>
-                            <Text style={styles.metricValue}>{diasPrueba} días</Text>
-                            <Text style={styles.metricLabel}>Prueba gratis sin tarjeta</Text>
-                        </View>
-                        <View style={styles.metricCard}>
-                            <Text style={styles.metricValue}>IA + PDF</Text>
-                            <Text style={styles.metricLabel}>Conciliación y vouchers</Text>
-                        </View>
-                        <View style={styles.metricCard}>
-                            <Text style={styles.metricValue}>100% RD</Text>
-                            <Text style={styles.metricLabel}>Precios fijos en RD$</Text>
+
+                        <View style={styles.metricsStrip}>
+                            <View style={[styles.metricCard, isMobile && styles.metricCardMobile, { backgroundColor: '#EFF6FF', borderColor: '#DBEAFE' }]}>
+                                <Text style={[styles.metricValue, { color: '#2563EB' }]}>0%</Text>
+                                <Text style={styles.metricLabel}>Comisión por cuota</Text>
+                            </View>
+                            <View style={[styles.metricCard, isMobile && styles.metricCardMobile, { backgroundColor: '#ECFDF5', borderColor: '#D1FAE5' }]}>
+                                <Text style={[styles.metricValue, { color: '#059669' }]}>{diasPrueba} días</Text>
+                                <Text style={styles.metricLabel}>Prueba sin tarjeta</Text>
+                            </View>
+                            <View style={[styles.metricCard, isMobile && styles.metricCardMobile, { backgroundColor: '#F0F9FF', borderColor: '#E0F2FE' }]}>
+                                <Text style={[styles.metricValue, { color: '#0284C7' }]}>IA + PDF</Text>
+                                <Text style={styles.metricLabel}>Vouchers y cobros</Text>
+                            </View>
+                            <View style={[styles.metricCard, isMobile && styles.metricCardMobile, { backgroundColor: '#F5F3FF', borderColor: '#EDE9FE' }]}>
+                                <Text style={[styles.metricValue, { color: '#7C3AED' }]}>100% RD</Text>
+                                <Text style={styles.metricLabel}>Precios en RD$</Text>
+                            </View>
                         </View>
                     </View>
                 </View>
 
-                {/* 2. ECOSISTEMA */}
-                <View onLayout={registrarPosicion('ecosistema')} style={styles.section}>
-                    <Text style={styles.sectionKicker}>ECOSISTEMA RESIFLOW</Text>
-                    <Text style={styles.sectionTitle}>Todo lo que tu junta de vecinos y tus residentes necesitan</Text>
-                    <Text style={styles.sectionSubtitle}>
-                        Cada módulo trabaja sobre la misma arquitectura segura para eliminar hojas de Excel desactualizadas y comprobantes perdidos en grupos de WhatsApp.
+                {/* 2. ECOSISTEMA / MÓDULOS */}
+                <View onLayout={registrarPosicion('ecosistema')} style={[styles.section, isMobile && styles.sectionMobile]}>
+                    <View style={styles.kickerPill}>
+                        <Text style={styles.sectionKicker}>ECOSISTEMA RESIFLOW</Text>
+                    </View>
+                    <Text style={[styles.sectionTitle, isMobile && styles.sectionTitleMobile]}>
+                        Todo lo que tu junta de vecinos y tus residentes necesitan
+                    </Text>
+                    <Text style={[styles.sectionSubtitle, isMobile && { fontSize: 14, marginBottom: 24 }]}>
+                        Adiós a las hojas de Excel desactualizadas y los comprobantes perdidos en grupos de WhatsApp.
                     </Text>
 
                     <View style={styles.modulesGrid}>
                         {MODULOS_RESIFLOW.map((mod) => (
                             <View
                                 key={mod.titulo}
-                                style={[styles.moduleCard, !isDesktop && { width: '100%' }]}
+                                style={[
+                                    styles.moduleCard,
+                                    isMobile && { width: '100%', padding: 18 },
+                                    isTablet && { width: '48.5%', padding: 20 },
+                                ]}
                             >
                                 <View style={styles.moduleHeader}>
-                                    <View style={[styles.moduleIconBox, { backgroundColor: mod.bg }]}>
-                                        <Feather name={mod.icon as any} size={22} color={mod.color} />
+                                    <View style={[styles.moduleIconBox, { backgroundColor: mod.bg, borderColor: mod.border }]}>
+                                        <Feather name={mod.icon as any} size={21} color={mod.color} />
                                     </View>
                                     <View style={{ flex: 1 }}>
-                                        <Text style={styles.moduleTitle}>{mod.titulo}</Text>
+                                        <Text style={[styles.moduleTitle, isMobile && { fontSize: 15.5 }]}>{mod.titulo}</Text>
                                         <Text style={styles.moduleResumen}>{mod.resumen}</Text>
                                     </View>
                                 </View>
                                 <View style={styles.moduleBullets}>
                                     {mod.detalles.map((d) => (
                                         <View key={d} style={styles.bulletRow}>
-                                            <Feather name="check" size={15} color={mod.color} style={{ marginTop: 2 }} />
+                                            <View style={[styles.checkCircle, { backgroundColor: mod.bg }]}>
+                                                <Feather name="check" size={12} color={mod.color} />
+                                            </View>
                                             <Text style={styles.bulletText}>{d}</Text>
                                         </View>
                                     ))}
@@ -489,134 +605,210 @@ export default function InfoResiFlowScreen() {
                     </View>
                 </View>
 
-                {/* 3. CÓMO REGISTRARSE */}
-                <View onLayout={registrarPosicion('registro')} style={[styles.section, styles.altBand]}>
-                    <Text style={styles.sectionKicker}>ACTIVACIÓN INMEDIATA</Text>
-                    <Text style={styles.sectionTitle}>Lanza tu residencial en menos de 3 minutos</Text>
-                    <Text style={styles.sectionSubtitle}>
-                        Sin instalaciones complejas ni servidores propios. Te registras, cargas tus apartamentos y ya estás operando.
-                    </Text>
+                {/* 3. CÓMO INICIAR */}
+                <View onLayout={registrarPosicion('registro')} style={styles.pastelBandBlue}>
+                    <View style={[styles.section, isMobile && styles.sectionMobile]}>
+                        <View style={[styles.kickerPill, { backgroundColor: '#D1FAE5' }]}>
+                            <Text style={[styles.sectionKicker, { color: '#047857' }]}>ACTIVACIÓN INMEDIATA</Text>
+                        </View>
+                        <Text style={[styles.sectionTitle, isMobile && styles.sectionTitleMobile]}>
+                            Lanza tu residencial en menos de 3 minutos
+                        </Text>
+                        <Text style={[styles.sectionSubtitle, isMobile && { fontSize: 14, marginBottom: 24 }]}>
+                            Sin instalaciones complicadas ni servidores propios. Te registras, agregas tus apartamentos y empiezas hoy.
+                        </Text>
 
-                    <View style={[styles.stepsGrid, !isDesktop && { flexDirection: 'column' }]}>
-                        {PASOS_ONBOARDING.map((paso) => (
-                            <View key={paso.num} style={styles.stepCard}>
-                                <View style={styles.stepTop}>
-                                    <Text style={styles.stepNum}>{paso.num}</Text>
-                                    <View style={styles.stepTimePill}>
-                                        <Text style={styles.stepTimeText}>{paso.tiempo}</Text>
+                        <View style={styles.stepsGrid}>
+                            {PASOS_ONBOARDING.map((paso) => (
+                                <View
+                                    key={paso.num}
+                                    style={[
+                                        styles.stepCard,
+                                        isMobile && { width: '100%' },
+                                        isTablet && { width: '48.5%' },
+                                        isDesktop && { flex: 1 },
+                                    ]}
+                                >
+                                    <View style={styles.stepTop}>
+                                        <View style={[styles.stepNumBadge, { backgroundColor: paso.bg }]}>
+                                            <Text style={[styles.stepNum, { color: paso.color }]}>{paso.num}</Text>
+                                        </View>
+                                        <View style={[styles.stepTimePill, { backgroundColor: paso.bg }]}>
+                                            <Text style={[styles.stepTimeText, { color: paso.color }]}>{paso.tiempo}</Text>
+                                        </View>
                                     </View>
+                                    <Text style={styles.stepTitle}>{paso.titulo}</Text>
+                                    <Text style={styles.stepDesc}>{paso.desc}</Text>
                                 </View>
-                                <Text style={styles.stepTitle}>{paso.titulo}</Text>
-                                <Text style={styles.stepDesc}>{paso.desc}</Text>
-                            </View>
-                        ))}
+                            ))}
+                        </View>
                     </View>
                 </View>
 
-                {/* 4. PLANES RD$ */}
-                <View onLayout={registrarPosicion('planes')} style={styles.section}>
-                    <Text style={styles.sectionKicker}>PLANES CLAROS EN PESOS DOMINICANOS</Text>
-                    <Text style={styles.sectionTitle}>Elige el plan según el tamaño de tu residencial</Text>
-                    <Text style={styles.sectionSubtitle}>
-                        Sin costos ocultos ni sorpresas en dólares. Todos los planes incluyen {diasPrueba} días de prueba gratis.
+                {/* 4. PLANES RD$ (100% DESDE POSTGRESQL) */}
+                <View onLayout={registrarPosicion('planes')} style={[styles.section, isMobile && styles.sectionMobile]}>
+                    <View style={styles.kickerPill}>
+                        <Text style={styles.sectionKicker}>PLANES CLAROS EN PESOS DOMINICANOS</Text>
+                    </View>
+                    <Text style={[styles.sectionTitle, isMobile && styles.sectionTitleMobile]}>
+                        Elige el plan según el tamaño de tu residencial
+                    </Text>
+                    <Text style={[styles.sectionSubtitle, isMobile && { fontSize: 14, marginBottom: 24 }]}>
+                        Tarifas actualizadas en tiempo real desde nuestra plataforma. Todos incluyen {diasPrueba} días de prueba gratis.
                     </Text>
 
-                    <View style={[styles.plansGrid, !isDesktop && { flexDirection: 'column' }]}>
-                        {planes.map((plan) => {
-                            const extra = BENEFICIOS_POR_PLAN[plan.codigo] || BENEFICIOS_POR_PLAN.PRO;
-                            return (
-                                <View
-                                    key={plan.codigo}
-                                    style={[
-                                        styles.planCard,
-                                        plan.destacado && styles.planCardFeatured,
-                                    ]}
-                                >
+                    {cargandoPlanes ? (
+                        <View style={styles.planesStateCard}>
+                            <ActivityIndicator size="large" color="#2563EB" />
+                            <Text style={styles.planesStateTitle}>Cargando planes vigentes...</Text>
+                            <Text style={styles.planesStateSub}>Consultando tarifas actualizadas en RD$</Text>
+                        </View>
+                    ) : errorPlanes || planes.length === 0 ? (
+                        <View style={styles.planesStateCard}>
+                            <Feather name="wifi-off" size={28} color="#2563EB" />
+                            <Text style={styles.planesStateTitle}>No pudimos cargar los planes en este momento</Text>
+                            <Text style={styles.planesStateSub}>
+                                Verifica tu conexión o intenta nuevamente para consultar los precios actualizados.
+                            </Text>
+                            <TouchableOpacity style={styles.retryBtn} onPress={() => void cargarPlanesDesdeBD()}>
+                                <Feather name="refresh-cw" size={14} color="#FFFFFF" />
+                                <Text style={styles.retryBtnTxt}>Reintentar</Text>
+                            </TouchableOpacity>
+                        </View>
+                    ) : (
+                        <View style={[styles.plansGrid, !isDesktop && { flexDirection: 'column' }]}>
+                            {planes.map((plan) => {
+                                const estilo = ESTILO_PLAN[plan.codigo] || ESTILO_PLAN.PRO;
+                                const beneficiosDinamicos = [
+                                    `Hasta ${plan.maxUnidades} apartamentos / unidades`,
+                                    ...estilo.extras,
+                                    `${plan.diasPrueba} días de prueba gratis sin tarjeta`,
+                                ];
+
+                                return (
                                     <View
+                                        key={plan.id || plan.codigo}
                                         style={[
-                                            styles.planTag,
-                                            { backgroundColor: `${extra.color}20`, borderColor: extra.color },
+                                            styles.planCard,
+                                            isMobile && { padding: 20 },
+                                            plan.destacado && styles.planCardFeatured,
                                         ]}
                                     >
-                                        <Text style={[styles.planTagText, { color: extra.color }]}>{extra.tag}</Text>
+                                        <View style={[styles.planTag, { backgroundColor: estilo.softBg }]}>
+                                            <Text style={[styles.planTagText, { color: estilo.color }]}>{estilo.tag}</Text>
+                                        </View>
+
+                                        <Text style={styles.planName}>{plan.nombre}</Text>
+                                        <View style={styles.planPriceRow}>
+                                            <Text style={[styles.planPrice, isMobile && { fontSize: 30 }]}>
+                                                {formatRD(plan.precioMensual)}
+                                            </Text>
+                                            <Text style={styles.planPeriod}>/ mes</Text>
+                                        </View>
+                                        <Text style={styles.planDesc}>{estilo.desc}</Text>
+
+                                        <View style={styles.planDivider} />
+
+                                        <View style={styles.planBenefits}>
+                                            {beneficiosDinamicos.map((b) => (
+                                                <View key={b} style={styles.bulletRow}>
+                                                    <Feather name="check-circle" size={15} color={estilo.color} style={{ marginTop: 2 }} />
+                                                    <Text style={styles.planBenefitText}>{b}</Text>
+                                                </View>
+                                            ))}
+                                        </View>
+
+                                        <TouchableOpacity
+                                            style={[
+                                                styles.planBtn,
+                                                plan.destacado
+                                                    ? { backgroundColor: '#2563EB' }
+                                                    : { backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#CBD5E1' },
+                                            ]}
+                                            onPress={() => abrirAutoRegistro(plan.codigo)}
+                                        >
+                                            <Text
+                                                style={[
+                                                    styles.planBtnText,
+                                                    { color: plan.destacado ? '#FFFFFF' : '#0F172A' },
+                                                ]}
+                                            >
+                                                Comenzar prueba gratis
+                                            </Text>
+                                            <Feather
+                                                name="arrow-right"
+                                                size={15}
+                                                color={plan.destacado ? '#FFFFFF' : '#0F172A'}
+                                            />
+                                        </TouchableOpacity>
                                     </View>
-
-                                    <Text style={styles.planName}>{plan.nombre}</Text>
-                                    <View style={styles.planPriceRow}>
-                                        <Text style={styles.planPrice}>{formatRD(plan.precioMensual)}</Text>
-                                        <Text style={styles.planPeriod}>/ mes</Text>
-                                    </View>
-                                    <Text style={styles.planDesc}>{extra.desc}</Text>
-
-                                    <View style={styles.planDivider} />
-
-                                    <View style={styles.planBenefits}>
-                                        {extra.items.map((b) => (
-                                            <View key={b} style={styles.bulletRow}>
-                                                <Feather name="check-circle" size={15} color={extra.color} style={{ marginTop: 2 }} />
-                                                <Text style={styles.planBenefitText}>{b}</Text>
-                                            </View>
-                                        ))}
-                                    </View>
-
-                                    <TouchableOpacity
-                                        style={[
-                                            styles.planBtn,
-                                            plan.destacado
-                                                ? { backgroundColor: '#4F46E5' }
-                                                : { backgroundColor: '#1E293B', borderWidth: 1, borderColor: '#334155' },
-                                        ]}
-                                        onPress={() => abrirAutoRegistro(plan.codigo)}
-                                    >
-                                        <Text style={styles.planBtnText}>Comenzar prueba gratis</Text>
-                                        <Feather name="arrow-right" size={15} color="#FFFFFF" />
-                                    </TouchableOpacity>
-                                </View>
-                            );
-                        })}
-                    </View>
+                                );
+                            })}
+                        </View>
+                    )}
                 </View>
 
                 {/* 5. HISTORIA */}
-                <View onLayout={registrarPosicion('historia')} style={[styles.section, styles.altBand]}>
-                    <Text style={styles.sectionKicker}>NUESTRA HISTORIA</Text>
-                    <Text style={styles.sectionTitle}>Quién creó ResiFlow, dónde nació y por qué existe</Text>
-
-                    <View style={styles.storyCard}>
-                        <View style={styles.storyHeaderRow}>
-                            <View style={styles.creatorAvatar}>
-                                <Text style={styles.creatorInitials}>JR</Text>
-                            </View>
-                            <View style={{ flex: 1 }}>
-                                <Text style={styles.creatorName}>Juan Esteban Rijo Pineda</Text>
-                                <Text style={styles.creatorRole}>
-                                    Fundador y Arquitecto de Software · JR Technology S.R.L.
-                                </Text>
-                                <Text style={styles.creatorMeta}>
-                                    Ingeniería en Ciencias de la Computación · Santiago de los Caballeros, RD
-                                </Text>
-                            </View>
+                <View onLayout={registrarPosicion('historia')} style={styles.pastelBandGreen}>
+                    <View style={[styles.section, isMobile && styles.sectionMobile]}>
+                        <View style={[styles.kickerPill, { backgroundColor: '#D1FAE5' }]}>
+                            <Text style={[styles.sectionKicker, { color: '#047857' }]}>NUESTRA HISTORIA</Text>
                         </View>
+                        <Text style={[styles.sectionTitle, isMobile && styles.sectionTitleMobile]}>
+                            Tecnología dominicana hecha para nuestros condominios
+                        </Text>
 
-                        <Text style={styles.storyParagraph}>
-                            ResiFlow nació en <Text style={styles.highlightText}>Santiago de los Caballeros, República Dominicana</Text>, al ver cómo la mayoría de los residenciales todavía manejan su mantenimiento en hojas de Excel, fotos sueltas en WhatsApp y libretas en la garita.
-                        </Text>
-                        <Text style={[styles.storyParagraph, { marginTop: 12 }]}>
-                            La meta de ResiFlow es darle a cualquier junta de vecinos o administradora tecnología de nivel empresarial —con contabilidad separada, transferencias divididas, respaldos en PDF, control de inquilinos y asistencia por IA— a un costo accesible en pesos dominicanos.
-                        </Text>
+                        <View style={[styles.storyCard, isMobile && { padding: 20 }]}>
+                            <View style={[styles.storyHeaderRow, isMobile && { alignItems: 'flex-start' }]}>
+                                <View style={styles.creatorAvatar}>
+                                    <Text style={styles.creatorInitials}>JR</Text>
+                                </View>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={[styles.creatorName, isMobile && { fontSize: 17 }]}>
+                                        Juan Esteban Rijo Pineda
+                                    </Text>
+                                    <Text style={styles.creatorRole}>
+                                        Fundador y Arquitecto de Software · JR Technology S.R.L.
+                                    </Text>
+                                    <Text style={styles.creatorMeta}>
+                                        Ingeniería en Ciencias de la Computación · Santiago de los Caballeros, RD
+                                    </Text>
+                                </View>
+                            </View>
+
+                            <Text style={styles.storyParagraph}>
+                                ResiFlow nació en <Text style={styles.highlightText}>Santiago de los Caballeros, República Dominicana</Text>, al ver cómo la mayoría de los residenciales todavía dependen de hojas de Excel, fotos sueltas en chats y libretas en la garita.
+                            </Text>
+                            <Text style={[styles.storyParagraph, { marginTop: 12 }]}>
+                                Nuestra misión es entregar a cualquier junta de vecinos o administradora un sistema de nivel empresarial —con contabilidad separada, transferencias divididas, respaldos en PDF, portal de inquilinos y asistencia por IA— a un costo justo en pesos dominicanos.
+                            </Text>
+                        </View>
                     </View>
                 </View>
 
                 {/* 6. FAQ */}
-                <View onLayout={registrarPosicion('faq')} style={styles.section}>
-                    <Text style={styles.sectionKicker}>PREGUNTAS FRECUENTES</Text>
-                    <Text style={styles.sectionTitle}>Resolvemos tus dudas antes de empezar</Text>
+                <View onLayout={registrarPosicion('faq')} style={[styles.section, isMobile && styles.sectionMobile]}>
+                    <View style={styles.kickerPill}>
+                        <Text style={styles.sectionKicker}>PREGUNTAS FRECUENTES</Text>
+                    </View>
+                    <Text style={[styles.sectionTitle, isMobile && styles.sectionTitleMobile]}>
+                        Resolvemos tus dudas antes de empezar
+                    </Text>
 
                     <View style={styles.faqGrid}>
-                        {FAQS.map((item) => (
-                            <View key={item.q} style={[styles.faqCard, !isDesktop && { width: '100%' }]}>
+                        {faqs.map((item) => (
+                            <View
+                                key={item.q}
+                                style={[
+                                    styles.faqCard,
+                                    !isDesktop && !isTablet && { width: '100%', padding: 18 },
+                                    isTablet && { width: '48.5%' },
+                                ]}
+                            >
                                 <View style={styles.faqHeader}>
-                                    <Feather name="help-circle" size={17} color="#818CF8" />
+                                    <View style={styles.faqIconCircle}>
+                                        <Feather name="help-circle" size={16} color="#2563EB" />
+                                    </View>
                                     <Text style={styles.faqQuestion}>{item.q}</Text>
                                 </View>
                                 <Text style={styles.faqAnswer}>{item.a}</Text>
@@ -626,15 +818,22 @@ export default function InfoResiFlowScreen() {
                 </View>
 
                 {/* CTA FINAL */}
-                <View style={styles.footerCta}>
-                    <Text style={styles.footerCtaTitle}>¿Listo para modernizar tu residencial hoy?</Text>
-                    <Text style={styles.footerCtaSub}>
-                        Registra tu condominio en minutos, prueba todos los módulos durante {diasPrueba} días gratis y dale transparencia total a tus propietarios.
-                    </Text>
-                    <TouchableOpacity style={styles.ctaPrimary} onPress={() => abrirAutoRegistro('PRO')}>
-                        <Text style={styles.ctaPrimaryText}>Crear Cuenta de mi Residencial</Text>
-                        <Feather name="arrow-right" size={17} color="#FFFFFF" />
-                    </TouchableOpacity>
+                <View style={[styles.footerCtaWrap, isMobile && { paddingHorizontal: 16 }]}>
+                    <View style={[styles.footerCta, isMobile && { paddingVertical: 30, paddingHorizontal: 20 }]}>
+                        <Text style={[styles.footerCtaTitle, isMobile && { fontSize: 22 }]}>
+                            ¿Listo para modernizar tu residencial hoy?
+                        </Text>
+                        <Text style={[styles.footerCtaSub, isMobile && { fontSize: 14 }]}>
+                            Registra tu condominio en minutos, prueba todos los módulos durante {diasPrueba} días gratis y dale transparencia total a tus propietarios.
+                        </Text>
+                        <TouchableOpacity
+                            style={[styles.ctaEmerald, isMobile && { width: '100%', justifyContent: 'center' }]}
+                            onPress={() => abrirAutoRegistro()}
+                        >
+                            <Text style={styles.ctaEmeraldText}>Crear Cuenta de mi Residencial</Text>
+                            <Feather name="arrow-right" size={17} color="#FFFFFF" />
+                        </TouchableOpacity>
+                    </View>
                 </View>
 
                 {/* FOOTER */}
@@ -644,7 +843,7 @@ export default function InfoResiFlowScreen() {
                     </Text>
                     <TouchableOpacity
                         style={styles.masterFooterLink}
-                        onPress={() => router.push('/(empresa)/dashboard' as any)}
+                        onPress={() => router.push('/(empresa)/ControlResidencial' as any)}
                     >
                         <Feather name="shield" size={12} color="#64748B" />
                         <Text style={styles.masterFooterTxt}>Acceso Consola Master</Text>
@@ -652,25 +851,46 @@ export default function InfoResiFlowScreen() {
                 </View>
             </ScrollView>
 
-            {/* MODAL DE AUTO-REGISTRO DE RESIDENCIAL */}
+            {/* MODAL DE AUTO-REGISTRO DE RESIDENCIAL (MODO CLARO + RESPONSIVE MÓVIL) */}
             <Modal
                 visible={modalRegistro}
                 transparent
-                animationType="fade"
+                statusBarTranslucent
+                animationType={isMobile ? 'slide' : 'fade'}
                 onRequestClose={() => setModalRegistro(false)}
             >
-                <View style={styles.modalBackdrop}>
-                    <View style={styles.modalCard}>
+                <KeyboardAvoidingView
+                    style={[
+                        styles.modalBackdrop,
+                        isMobile && { justifyContent: 'flex-end', padding: 0 },
+                    ]}
+                    behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                >
+                    <View
+                        style={[
+                            styles.modalCard,
+                            isMobile && {
+                                maxWidth: '100%',
+                                borderBottomLeftRadius: 0,
+                                borderBottomRightRadius: 0,
+                                paddingHorizontal: 18,
+                                paddingBottom: Math.max(insets.bottom + 18, 26),
+                            },
+                        ]}
+                    >
                         {registroExitoso ? (
                             <View style={{ alignItems: 'center', paddingVertical: 14 }}>
                                 <View style={styles.successCircle}>
-                                    <Feather name="check" size={34} color="#34D399" />
+                                    <Feather name="check" size={34} color="#059669" />
                                 </View>
                                 <Text style={styles.successTitle}>¡Residencial Creado con Éxito!</Text>
                                 <Text style={styles.successDesc}>
                                     "{registroExitoso.nombreRes}" ya está activo con {diasPrueba} días de prueba gratis. Tu usuario administrador es @{registroExitoso.usuario}.
                                 </Text>
-                                <TouchableOpacity style={styles.ctaPrimary} onPress={entrarAlPanelRecienCreado}>
+                                <TouchableOpacity
+                                    style={[styles.ctaPrimary, { width: '100%', justifyContent: 'center' }]}
+                                    onPress={entrarAlPanelRecienCreado}
+                                >
                                     <Text style={styles.ctaPrimaryText}>Entrar a mi Panel Administrador</Text>
                                     <Feather name="arrow-right" size={16} color="#FFFFFF" />
                                 </TouchableOpacity>
@@ -679,34 +899,37 @@ export default function InfoResiFlowScreen() {
                             <>
                                 <View style={styles.modalHeader}>
                                     <View style={{ flex: 1 }}>
-                                        <Text style={styles.modalTitle}>Registra tu Residencial en ResiFlow</Text>
+                                        <Text style={styles.modalTitle}>Registra tu Residencial</Text>
                                         <Text style={styles.modalSub}>
-                                            Activación automática · {diasPrueba} días gratis sin tarjeta
+                                            Activación inmediata · {diasPrueba} días gratis sin tarjeta
                                         </Text>
                                     </View>
-                                    <TouchableOpacity onPress={() => setModalRegistro(false)}>
-                                        <Feather name="x" size={20} color="#94A3B8" />
+                                    <TouchableOpacity
+                                        style={styles.modalCloseBtn}
+                                        onPress={() => setModalRegistro(false)}
+                                    >
+                                        <Feather name="x" size={18} color="#475569" />
                                     </TouchableOpacity>
                                 </View>
 
-                                <ScrollView showsVerticalScrollIndicator={false}>
+                                <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
                                     <Text style={styles.modalSec}>1. Datos de tu Condominio</Text>
                                     <Text style={styles.label}>Nombre del Residencial *</Text>
                                     <TextInput
                                         style={styles.input}
                                         placeholder="Ej: Residencial Los Robles I"
-                                        placeholderTextColor="#64748B"
+                                        placeholderTextColor="#94A3B8"
                                         value={rNombreRes}
                                         onChangeText={setRNombreRes}
                                     />
 
-                                    <View style={styles.row2}>
+                                    <View style={[styles.row2, isMobile && { flexDirection: 'column', gap: 0 }]}>
                                         <View style={{ flex: 1.4 }}>
                                             <Text style={styles.label}>Torres / Bloques</Text>
                                             <TextInput
                                                 style={styles.input}
                                                 placeholder="Ej: Torre A & B"
-                                                placeholderTextColor="#64748B"
+                                                placeholderTextColor="#94A3B8"
                                                 value={rBloques}
                                                 onChangeText={setRBloques}
                                             />
@@ -722,29 +945,33 @@ export default function InfoResiFlowScreen() {
                                         </View>
                                     </View>
 
-                                    <Text style={styles.label}>Plan seleccionado</Text>
-                                    <View style={styles.chipsRow}>
-                                        {planes.map((pl) => (
-                                            <TouchableOpacity
-                                                key={pl.codigo}
-                                                style={[styles.chip, rPlan === pl.codigo && styles.chipActive]}
-                                                onPress={() => setRPlan(pl.codigo)}
-                                            >
-                                                <Text style={[styles.chipTxt, rPlan === pl.codigo && { color: '#FFFFFF' }]}>
-                                                    {pl.nombre} ({formatRD(pl.precioMensual)})
-                                                </Text>
-                                            </TouchableOpacity>
-                                        ))}
-                                    </View>
+                                    {planes.length > 0 && (
+                                        <>
+                                            <Text style={styles.label}>Plan seleccionado</Text>
+                                            <View style={styles.chipsRow}>
+                                                {planes.map((pl) => (
+                                                    <TouchableOpacity
+                                                        key={pl.codigo}
+                                                        style={[styles.chip, rPlan === pl.codigo && styles.chipActive]}
+                                                        onPress={() => setRPlan(pl.codigo)}
+                                                    >
+                                                        <Text style={[styles.chipTxt, rPlan === pl.codigo && { color: '#FFFFFF' }]}>
+                                                            {pl.nombre} ({formatRD(pl.precioMensual)})
+                                                        </Text>
+                                                    </TouchableOpacity>
+                                                ))}
+                                            </View>
+                                        </>
+                                    )}
 
                                     <Text style={styles.modalSec}>2. Tu Cuenta de Administrador</Text>
-                                    <View style={styles.row2}>
+                                    <View style={[styles.row2, isMobile && { flexDirection: 'column', gap: 0 }]}>
                                         <View style={{ flex: 1 }}>
                                             <Text style={styles.label}>Tu Nombre Completo *</Text>
                                             <TextInput
                                                 style={styles.input}
                                                 placeholder="Ej: Ana Martínez"
-                                                placeholderTextColor="#64748B"
+                                                placeholderTextColor="#94A3B8"
                                                 value={rAdminNombre}
                                                 onChangeText={setRAdminNombre}
                                             />
@@ -754,7 +981,8 @@ export default function InfoResiFlowScreen() {
                                             <TextInput
                                                 style={styles.input}
                                                 placeholder="809-000-0000"
-                                                placeholderTextColor="#64748B"
+                                                placeholderTextColor="#94A3B8"
+                                                keyboardType="phone-pad"
                                                 value={rAdminTel}
                                                 onChangeText={setRAdminTel}
                                             />
@@ -765,19 +993,20 @@ export default function InfoResiFlowScreen() {
                                     <TextInput
                                         style={styles.input}
                                         placeholder="admin@miresidencial.com"
-                                        placeholderTextColor="#64748B"
+                                        placeholderTextColor="#94A3B8"
                                         autoCapitalize="none"
+                                        keyboardType="email-address"
                                         value={rEmail}
                                         onChangeText={setREmail}
                                     />
 
-                                    <View style={styles.row2}>
+                                    <View style={[styles.row2, isMobile && { flexDirection: 'column', gap: 0 }]}>
                                         <View style={{ flex: 1 }}>
                                             <Text style={styles.label}>Usuario de Acceso *</Text>
                                             <TextInput
                                                 style={styles.input}
                                                 placeholder="ej: admin_robles"
-                                                placeholderTextColor="#64748B"
+                                                placeholderTextColor="#94A3B8"
                                                 autoCapitalize="none"
                                                 value={rAdminUser}
                                                 onChangeText={setRAdminUser}
@@ -788,7 +1017,7 @@ export default function InfoResiFlowScreen() {
                                             <TextInput
                                                 style={styles.input}
                                                 placeholder="Mín. 4 caracteres"
-                                                placeholderTextColor="#64748B"
+                                                placeholderTextColor="#94A3B8"
                                                 secureTextEntry
                                                 autoCapitalize="none"
                                                 value={rAdminPass}
@@ -820,368 +1049,593 @@ export default function InfoResiFlowScreen() {
                             </>
                         )}
                     </View>
-                </View>
+                </KeyboardAvoidingView>
             </Modal>
         </View>
     );
 }
 
 const styles = StyleSheet.create({
-    page: { flex: 1, backgroundColor: '#0B0E14' },
+    page: { flex: 1, backgroundColor: '#FFFFFF' },
+
+    // Navbar clara
     navbar: {
-        backgroundColor: 'rgba(11,14,20,0.96)',
+        backgroundColor: '#FFFFFF',
         borderBottomWidth: 1,
-        borderBottomColor: '#1E293B',
-        paddingHorizontal: 24,
-        height: 74,
-        justifyContent: 'center',
+        borderBottomColor: '#E2E8F0',
+        zIndex: 40,
     },
     navInner: {
         width: '100%',
         maxWidth: 1220,
         alignSelf: 'center',
+        height: 72,
+        paddingHorizontal: 24,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        gap: 16,
+        gap: 12,
     },
-    navBrand: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+    navBrand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     navLogoBox: {
-        width: 42,
-        height: 42,
+        width: 40,
+        height: 40,
         borderRadius: 12,
-        backgroundColor: '#1E1B4B',
+        backgroundColor: '#EFF6FF',
         borderWidth: 1,
-        borderColor: '#4F46E5',
+        borderColor: '#BFDBFE',
         alignItems: 'center',
         justifyContent: 'center',
         padding: 4,
     },
     navLogoImg: { width: '100%', height: '100%' },
-    navBrandTitle: { color: '#F8FAFC', fontSize: 19, fontWeight: '900', lineHeight: 22 },
+    navBrandTitle: { color: '#0F172A', fontSize: 19, fontWeight: '900', lineHeight: 21 },
     navBrandSub: { color: '#64748B', fontSize: 11, fontWeight: '600' },
     navLinks: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     navLinkBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 },
-    navLinkText: { color: '#CBD5E1', fontSize: 13, fontWeight: '600' },
-    navActions: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    navLinkText: { color: '#334155', fontSize: 13.5, fontWeight: '700' },
+    navActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     navSecondaryBtn: {
         paddingHorizontal: 14,
         paddingVertical: 10,
         borderRadius: 10,
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#334155',
+        borderColor: '#CBD5E1',
     },
-    navSecondaryText: { color: '#E2E8F0', fontSize: 13, fontWeight: '700' },
+    navSecondaryText: { color: '#1E293B', fontSize: 13, fontWeight: '700' },
     navPrimaryBtn: {
         paddingHorizontal: 15,
         paddingVertical: 10,
         borderRadius: 10,
-        backgroundColor: '#4F46E5',
+        backgroundColor: '#2563EB',
         flexDirection: 'row',
         alignItems: 'center',
         gap: 6,
     },
     navPrimaryText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+    menuBtnMobile: {
+        width: 38,
+        height: 38,
+        borderRadius: 10,
+        backgroundColor: '#F1F5F9',
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    mobileDropdown: {
+        backgroundColor: '#FFFFFF',
+        borderTopWidth: 1,
+        borderTopColor: '#E2E8F0',
+        paddingHorizontal: 16,
+        paddingTop: 8,
+        paddingBottom: 16,
+    },
+    mobileMenuLink: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingVertical: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: '#F1F5F9',
+    },
+    mobileMenuLinkTxt: { color: '#1E293B', fontSize: 14.5, fontWeight: '700' },
+    mobileMenuCta: {
+        marginTop: 14,
+        backgroundColor: '#2563EB',
+        paddingVertical: 13,
+        borderRadius: 12,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+    },
+    mobileMenuCtaTxt: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
 
-    scrollContent: { paddingBottom: 42 },
-    heroSection: {
+    // Hero claro con tinte pastel
+    scrollContent: { flexGrow: 1 },
+    heroBand: {
+        backgroundColor: '#F8FBFF',
+        borderBottomWidth: 1,
+        borderBottomColor: '#E2E8F0',
+    },
+    heroInner: {
         width: '100%',
         maxWidth: 1220,
         alignSelf: 'center',
-        paddingHorizontal: 24,
-        paddingTop: 62,
-        paddingBottom: 52,
+        paddingHorizontal: 28,
+        paddingTop: 58,
+        paddingBottom: 54,
         alignItems: 'center',
     },
     heroBadge: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
-        backgroundColor: 'rgba(99,102,241,0.14)',
+        gap: 7,
+        backgroundColor: '#ECFDF5',
         borderWidth: 1,
-        borderColor: 'rgba(129,140,248,0.35)',
-        paddingHorizontal: 16,
-        paddingVertical: 8,
+        borderColor: '#A7F3D0',
+        paddingHorizontal: 14,
+        paddingVertical: 7,
         borderRadius: 999,
-        marginBottom: 22,
+        marginBottom: 20,
     },
-    heroBadgeText: { color: '#C7D2FE', fontSize: 11, fontWeight: '800', letterSpacing: 0.7 },
+    heroBadgeText: { color: '#047857', fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
     heroHeading: {
-        color: '#F8FAFC',
+        color: '#0F172A',
         fontSize: 44,
         fontWeight: '900',
-        lineHeight: 54,
+        lineHeight: 53,
         textAlign: 'center',
-        maxWidth: 920,
-        marginBottom: 18,
+        maxWidth: 880,
+        marginBottom: 16,
+    },
+    heroHeadingMobile: {
+        fontSize: 28,
+        lineHeight: 35,
     },
     heroSubheading: {
-        color: '#94A3B8',
+        color: '#475569',
         fontSize: 17,
         lineHeight: 27,
         textAlign: 'center',
-        maxWidth: 780,
-        marginBottom: 32,
+        maxWidth: 740,
+        marginBottom: 30,
     },
-    heroCtaRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 14, marginBottom: 44 },
+    heroSubheadingMobile: {
+        fontSize: 14.5,
+        lineHeight: 22,
+        marginBottom: 24,
+    },
+    heroCtaRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        justifyContent: 'center',
+        gap: 12,
+        marginBottom: 38,
+    },
     ctaPrimary: {
-        backgroundColor: '#4F46E5',
-        paddingHorizontal: 26,
+        backgroundColor: '#2563EB',
+        paddingHorizontal: 24,
         paddingVertical: 15,
-        borderRadius: 14,
+        borderRadius: 13,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
+        gap: 9,
     },
     ctaPrimaryText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
     ctaSecondary: {
-        backgroundColor: '#121722',
+        backgroundColor: '#EFF6FF',
         borderWidth: 1,
-        borderColor: '#334155',
-        paddingHorizontal: 24,
+        borderColor: '#BFDBFE',
+        paddingHorizontal: 22,
         paddingVertical: 15,
-        borderRadius: 14,
+        borderRadius: 13,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 10,
+        gap: 9,
     },
-    ctaSecondaryText: { color: '#E2E8F0', fontSize: 15, fontWeight: '700' },
-    metricsStrip: { width: '100%', flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
+    ctaSecondaryText: { color: '#1E40AF', fontSize: 15, fontWeight: '800' },
+    metricsStrip: {
+        width: '100%',
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        justifyContent: 'space-between',
+        gap: 12,
+    },
     metricCard: {
         flex: 1,
-        minWidth: 160,
-        backgroundColor: '#121722',
+        minWidth: 170,
         borderWidth: 1,
-        borderColor: '#1E293B',
         borderRadius: 16,
-        paddingVertical: 20,
-        paddingHorizontal: 16,
+        paddingVertical: 18,
+        paddingHorizontal: 14,
         alignItems: 'center',
     },
-    metricValue: { color: '#34D399', fontSize: 24, fontWeight: '900', marginBottom: 4 },
-    metricLabel: { color: '#94A3B8', fontSize: 13, fontWeight: '600', textAlign: 'center' },
+    metricCardMobile: {
+        flex: 0,
+        minWidth: 0,
+        width: '48%',
+        paddingVertical: 14,
+    },
+    metricValue: { fontSize: 23, fontWeight: '900', marginBottom: 3 },
+    metricLabel: { color: '#475569', fontSize: 12.5, fontWeight: '700', textAlign: 'center' },
 
+    // Secciones
     section: {
         width: '100%',
         maxWidth: 1220,
         alignSelf: 'center',
-        paddingHorizontal: 24,
+        paddingHorizontal: 28,
         paddingVertical: 56,
     },
-    altBand: {
-        maxWidth: '100%' as any,
-        backgroundColor: '#0F141F',
+    sectionMobile: {
+        paddingHorizontal: 16,
+        paddingVertical: 38,
+    },
+    pastelBandBlue: {
+        backgroundColor: '#F3F8FF',
         borderTopWidth: 1,
         borderBottomWidth: 1,
-        borderColor: '#1E293B',
-        paddingHorizontal: 32,
+        borderColor: '#E2E8F0',
+    },
+    pastelBandGreen: {
+        backgroundColor: '#F2FCF7',
+        borderTopWidth: 1,
+        borderBottomWidth: 1,
+        borderColor: '#D1FAE5',
+    },
+    kickerPill: {
+        alignSelf: 'center',
+        backgroundColor: '#EFF6FF',
+        paddingHorizontal: 14,
+        paddingVertical: 6,
+        borderRadius: 999,
+        marginBottom: 12,
     },
     sectionKicker: {
-        color: '#818CF8',
-        fontSize: 12,
+        color: '#2563EB',
+        fontSize: 11,
         fontWeight: '800',
-        letterSpacing: 1,
+        letterSpacing: 0.9,
         textAlign: 'center',
-        marginBottom: 8,
     },
     sectionTitle: {
-        color: '#F8FAFC',
+        color: '#0F172A',
         fontSize: 30,
         fontWeight: '900',
         textAlign: 'center',
-        marginBottom: 12,
+        marginBottom: 10,
+    },
+    sectionTitleMobile: {
+        fontSize: 23,
+        lineHeight: 30,
     },
     sectionSubtitle: {
-        color: '#94A3B8',
-        fontSize: 15,
-        lineHeight: 23,
+        color: '#64748B',
+        fontSize: 15.5,
+        lineHeight: 24,
         textAlign: 'center',
-        maxWidth: 740,
+        maxWidth: 700,
         alignSelf: 'center',
-        marginBottom: 36,
+        marginBottom: 34,
     },
 
-    modulesGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 18, justifyContent: 'space-between' },
+    // Módulos
+    modulesGrid: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 16,
+        justifyContent: 'space-between',
+    },
     moduleCard: {
         width: '48.8%',
-        backgroundColor: '#121722',
+        backgroundColor: '#FFFFFF',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#E2E8F0',
         borderRadius: 18,
         padding: 24,
+        shadowColor: '#0F172A',
+        shadowOpacity: 0.04,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 2,
     },
-    moduleHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 14, marginBottom: 18 },
-    moduleIconBox: { width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-    moduleTitle: { color: '#F8FAFC', fontSize: 17, fontWeight: '800', marginBottom: 4 },
-    moduleResumen: { color: '#94A3B8', fontSize: 13, lineHeight: 19 },
-    moduleBullets: { gap: 10 },
-    bulletRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-    bulletText: { color: '#CBD5E1', fontSize: 13.5, lineHeight: 20, flex: 1 },
-
-    stepsGrid: { width: '100%', maxWidth: 1220, alignSelf: 'center', flexDirection: 'row', gap: 16 },
-    stepCard: {
-        flex: 1,
-        backgroundColor: '#121722',
+    moduleHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 13, marginBottom: 16 },
+    moduleIconBox: {
+        width: 44,
+        height: 44,
+        borderRadius: 13,
         borderWidth: 1,
-        borderColor: '#1E293B',
-        borderRadius: 18,
-        padding: 22,
-    },
-    stepTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
-    stepNum: { color: '#818CF8', fontSize: 28, fontWeight: '900' },
-    stepTimePill: { backgroundColor: 'rgba(99,102,241,0.14)', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
-    stepTimeText: { color: '#C7D2FE', fontSize: 11, fontWeight: '700' },
-    stepTitle: { color: '#F8FAFC', fontSize: 16, fontWeight: '800', marginBottom: 8 },
-    stepDesc: { color: '#94A3B8', fontSize: 13.5, lineHeight: 20 },
-
-    plansGrid: { flexDirection: 'row', gap: 18, alignItems: 'stretch' },
-    planCard: {
-        flex: 1,
-        backgroundColor: '#121722',
-        borderWidth: 1,
-        borderColor: '#1E293B',
-        borderRadius: 20,
-        padding: 26,
-    },
-    planCardFeatured: { borderColor: '#4F46E5', borderWidth: 2, backgroundColor: '#11162B' },
-    planTag: { alignSelf: 'flex-start', borderWidth: 1, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, marginBottom: 14 },
-    planTagText: { fontSize: 10, fontWeight: '900', letterSpacing: 0.7 },
-    planName: { color: '#F8FAFC', fontSize: 22, fontWeight: '800', marginBottom: 8 },
-    planPriceRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6, marginBottom: 10 },
-    planPrice: { color: '#FFFFFF', fontSize: 34, fontWeight: '900' },
-    planPeriod: { color: '#94A3B8', fontSize: 14, fontWeight: '600' },
-    planDesc: { color: '#94A3B8', fontSize: 13.5, lineHeight: 20, minHeight: 58 },
-    planDivider: { height: 1, backgroundColor: '#1E293B', marginVertical: 18 },
-    planBenefits: { gap: 11, flex: 1, marginBottom: 24 },
-    planBenefitText: { color: '#E2E8F0', fontSize: 13.5, lineHeight: 19, flex: 1 },
-    planBtn: { height: 46, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-    planBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
-
-    storyCard: {
-        width: '100%',
-        maxWidth: 960,
-        alignSelf: 'center',
-        backgroundColor: '#121722',
-        borderWidth: 1,
-        borderColor: '#1E293B',
-        borderRadius: 20,
-        padding: 30,
-        marginTop: 14,
-    },
-    storyHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 16, marginBottom: 22 },
-    creatorAvatar: {
-        width: 60,
-        height: 60,
-        borderRadius: 18,
-        backgroundColor: '#1E1B4B',
-        borderWidth: 2,
-        borderColor: '#818CF8',
         alignItems: 'center',
         justifyContent: 'center',
     },
-    creatorInitials: { color: '#A5B4FC', fontSize: 22, fontWeight: '900' },
-    creatorName: { color: '#F8FAFC', fontSize: 20, fontWeight: '800' },
-    creatorRole: { color: '#34D399', fontSize: 13.5, fontWeight: '700', marginTop: 2 },
-    creatorMeta: { color: '#94A3B8', fontSize: 12.5, marginTop: 2 },
-    storyParagraph: { color: '#CBD5E1', fontSize: 14.5, lineHeight: 24 },
-    highlightText: { color: '#34D399', fontWeight: '800' },
+    moduleTitle: { color: '#0F172A', fontSize: 16.5, fontWeight: '800', marginBottom: 3 },
+    moduleResumen: { color: '#64748B', fontSize: 13, lineHeight: 19 },
+    moduleBullets: { gap: 10 },
+    bulletRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 9 },
+    checkCircle: {
+        width: 20,
+        height: 20,
+        borderRadius: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginTop: 1,
+    },
+    bulletText: { color: '#334155', fontSize: 13.5, lineHeight: 20, flex: 1 },
 
-    faqGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 18, justifyContent: 'space-between', marginTop: 14 },
+    // Pasos
+    stepsGrid: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 14,
+        justifyContent: 'space-between',
+    },
+    stepCard: {
+        backgroundColor: '#FFFFFF',
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+        borderRadius: 18,
+        padding: 20,
+    },
+    stepTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
+    stepNumBadge: {
+        width: 42,
+        height: 42,
+        borderRadius: 12,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    stepNum: { fontSize: 18, fontWeight: '900' },
+    stepTimePill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+    stepTimeText: { fontSize: 11, fontWeight: '800' },
+    stepTitle: { color: '#0F172A', fontSize: 16, fontWeight: '800', marginBottom: 6 },
+    stepDesc: { color: '#64748B', fontSize: 13.5, lineHeight: 20 },
+
+    // Planes
+    planesStateCard: {
+        backgroundColor: '#F8FAFC',
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+        borderRadius: 18,
+        paddingVertical: 38,
+        paddingHorizontal: 22,
+        alignItems: 'center',
+        gap: 8,
+    },
+    planesStateTitle: { color: '#0F172A', fontSize: 16, fontWeight: '800', textAlign: 'center' },
+    planesStateSub: { color: '#64748B', fontSize: 13.5, textAlign: 'center', maxWidth: 420 },
+    retryBtn: {
+        marginTop: 8,
+        backgroundColor: '#2563EB',
+        paddingHorizontal: 18,
+        paddingVertical: 10,
+        borderRadius: 10,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 7,
+    },
+    retryBtnTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+    plansGrid: { flexDirection: 'row', gap: 18, alignItems: 'stretch' },
+    planCard: {
+        flex: 1,
+        backgroundColor: '#FFFFFF',
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+        borderRadius: 20,
+        padding: 26,
+        shadowColor: '#0F172A',
+        shadowOpacity: 0.04,
+        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 2,
+    },
+    planCardFeatured: {
+        borderColor: '#2563EB',
+        borderWidth: 2,
+        backgroundColor: '#F8FBFF',
+    },
+    planTag: {
+        alignSelf: 'flex-start',
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 999,
+        marginBottom: 14,
+    },
+    planTagText: { fontSize: 10, fontWeight: '900', letterSpacing: 0.6 },
+    planName: { color: '#0F172A', fontSize: 22, fontWeight: '900', marginBottom: 6 },
+    planPriceRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6, marginBottom: 10 },
+    planPrice: { color: '#0F172A', fontSize: 34, fontWeight: '900' },
+    planPeriod: { color: '#64748B', fontSize: 14, fontWeight: '700' },
+    planDesc: { color: '#475569', fontSize: 13.5, lineHeight: 20 },
+    planDivider: { height: 1, backgroundColor: '#E2E8F0', marginVertical: 18 },
+    planBenefits: { gap: 11, flex: 1, marginBottom: 24 },
+    planBenefitText: { color: '#1E293B', fontSize: 13.5, lineHeight: 19, flex: 1 },
+    planBtn: {
+        height: 46,
+        borderRadius: 12,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+    },
+    planBtnText: { fontSize: 14, fontWeight: '800' },
+
+    // Historia
+    storyCard: {
+        width: '100%',
+        maxWidth: 920,
+        alignSelf: 'center',
+        backgroundColor: '#FFFFFF',
+        borderWidth: 1,
+        borderColor: '#D1FAE5',
+        borderRadius: 20,
+        padding: 30,
+        marginTop: 8,
+    },
+    storyHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 20 },
+    creatorAvatar: {
+        width: 56,
+        height: 56,
+        borderRadius: 16,
+        backgroundColor: '#DBEAFE',
+        borderWidth: 2,
+        borderColor: '#93C5FD',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    creatorInitials: { color: '#1D4ED8', fontSize: 20, fontWeight: '900' },
+    creatorName: { color: '#0F172A', fontSize: 19, fontWeight: '900' },
+    creatorRole: { color: '#059669', fontSize: 13, fontWeight: '800', marginTop: 2 },
+    creatorMeta: { color: '#64748B', fontSize: 12, marginTop: 2 },
+    storyParagraph: { color: '#334155', fontSize: 14.5, lineHeight: 23 },
+    highlightText: { color: '#059669', fontWeight: '800' },
+
+    // FAQ
+    faqGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, justifyContent: 'space-between', marginTop: 10 },
     faqCard: {
         width: '48.8%',
-        backgroundColor: '#121722',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#E2E8F0',
         borderRadius: 16,
         padding: 22,
     },
-    faqHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
-    faqQuestion: { color: '#F8FAFC', fontSize: 15, fontWeight: '800', flex: 1 },
-    faqAnswer: { color: '#94A3B8', fontSize: 13.5, lineHeight: 21 },
+    faqHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 8 },
+    faqIconCircle: {
+        width: 28,
+        height: 28,
+        borderRadius: 14,
+        backgroundColor: '#DBEAFE',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    faqQuestion: { color: '#0F172A', fontSize: 15, fontWeight: '800', flex: 1, lineHeight: 21 },
+    faqAnswer: { color: '#475569', fontSize: 13.5, lineHeight: 21 },
 
+    // CTA Final
+    footerCtaWrap: { paddingHorizontal: 28, marginBottom: 32 },
     footerCta: {
-        width: '92%',
-        maxWidth: 1156,
+        width: '100%',
+        maxWidth: 1164,
         alignSelf: 'center',
-        backgroundColor: '#1E1B4B',
+        backgroundColor: '#1E40AF',
         borderRadius: 24,
-        borderWidth: 1,
-        borderColor: '#4F46E5',
-        paddingVertical: 44,
+        paddingVertical: 42,
         paddingHorizontal: 32,
         alignItems: 'center',
-        marginTop: 10,
-        marginBottom: 32,
     },
     footerCtaTitle: { color: '#FFFFFF', fontSize: 28, fontWeight: '900', textAlign: 'center', marginBottom: 10 },
-    footerCtaSub: { color: '#C7D2FE', fontSize: 15, textAlign: 'center', maxWidth: 640, marginBottom: 24 },
-    footer: { borderTopWidth: 1, borderTopColor: '#1E293B', paddingTop: 22, paddingHorizontal: 20, alignItems: 'center', gap: 10 },
+    footerCtaSub: { color: '#DBEAFE', fontSize: 15, lineHeight: 23, textAlign: 'center', maxWidth: 620, marginBottom: 24 },
+    ctaEmerald: {
+        backgroundColor: '#10B981',
+        paddingHorizontal: 26,
+        paddingVertical: 15,
+        borderRadius: 13,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 9,
+    },
+    ctaEmeraldText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+
+    // Footer
+    footer: {
+        borderTopWidth: 1,
+        borderTopColor: '#E2E8F0',
+        paddingTop: 22,
+        paddingHorizontal: 20,
+        alignItems: 'center',
+        gap: 8,
+    },
     footerCopy: { color: '#64748B', fontSize: 12.5, fontWeight: '600', textAlign: 'center' },
     masterFooterLink: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
     masterFooterTxt: { color: '#64748B', fontSize: 12, fontWeight: '700' },
 
+    // Modal Auto-registro (Claro)
     modalBackdrop: {
         flex: 1,
-        backgroundColor: 'rgba(0,0,0,0.78)',
+        backgroundColor: 'rgba(15,23,42,0.55)',
         justifyContent: 'center',
         alignItems: 'center',
-        padding: 20,
+        padding: 18,
     },
     modalCard: {
         width: '100%',
         maxWidth: 520,
         maxHeight: '92%',
-        backgroundColor: '#111827',
+        backgroundColor: '#FFFFFF',
         borderRadius: 22,
-        padding: 26,
+        padding: 24,
         borderWidth: 1,
-        borderColor: '#1F2937',
+        borderColor: '#E2E8F0',
     },
     modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 },
-    modalTitle: { color: '#F8FAFC', fontSize: 19, fontWeight: '900' },
-    modalSub: { color: '#94A3B8', fontSize: 12.5, marginTop: 2 },
-    modalSec: { color: '#818CF8', fontSize: 11.5, fontWeight: '800', marginTop: 8, marginBottom: 8 },
-    label: { color: '#CBD5E1', fontSize: 12, fontWeight: '700', marginBottom: 5 },
+    modalTitle: { color: '#0F172A', fontSize: 19, fontWeight: '900' },
+    modalSub: { color: '#64748B', fontSize: 12.5, marginTop: 2 },
+    modalCloseBtn: {
+        width: 34,
+        height: 34,
+        borderRadius: 17,
+        backgroundColor: '#F1F5F9',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    modalSec: { color: '#2563EB', fontSize: 12, fontWeight: '800', marginTop: 8, marginBottom: 8 },
+    label: { color: '#334155', fontSize: 12, fontWeight: '700', marginBottom: 5 },
     row2: { flexDirection: 'row', gap: 10 },
     input: {
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
         borderRadius: 10,
-        height: 42,
+        height: 44,
         paddingHorizontal: 12,
-        color: '#F8FAFC',
-        fontSize: 13.5,
+        color: '#0F172A',
+        fontSize: 14,
         marginBottom: 12,
         outlineStyle: 'none',
     } as any,
     chipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 12 },
     chip: {
         paddingHorizontal: 11,
-        paddingVertical: 7,
-        borderRadius: 9,
-        backgroundColor: '#0B1120',
+        paddingVertical: 8,
+        borderRadius: 10,
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
     },
-    chipActive: { backgroundColor: '#4F46E5', borderColor: '#4F46E5' },
-    chipTxt: { color: '#94A3B8', fontSize: 11.5, fontWeight: '800' },
+    chipActive: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
+    chipTxt: { color: '#475569', fontSize: 11.5, fontWeight: '800' },
     modalFooter: { flexDirection: 'row', gap: 10, marginTop: 12 },
-    cancelBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, backgroundColor: '#1E293B', alignItems: 'center' },
-    cancelTxt: { color: '#CBD5E1', fontSize: 13, fontWeight: '700' },
-    saveBtn: { flex: 1.6, paddingVertical: 12, borderRadius: 10, backgroundColor: '#4F46E5', alignItems: 'center', justifyContent: 'center' },
+    cancelBtn: {
+        flex: 1,
+        paddingVertical: 13,
+        borderRadius: 11,
+        backgroundColor: '#F1F5F9',
+        alignItems: 'center',
+    },
+    cancelTxt: { color: '#475569', fontSize: 13.5, fontWeight: '700' },
+    saveBtn: {
+        flex: 1.6,
+        paddingVertical: 13,
+        borderRadius: 11,
+        backgroundColor: '#2563EB',
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     saveTxt: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' },
     successCircle: {
         width: 68,
         height: 68,
         borderRadius: 34,
-        backgroundColor: 'rgba(16,185,129,0.16)',
+        backgroundColor: '#ECFDF5',
         borderWidth: 2,
-        borderColor: '#34D399',
+        borderColor: '#10B981',
         alignItems: 'center',
         justifyContent: 'center',
         marginBottom: 16,
     },
-    successTitle: { color: '#F8FAFC', fontSize: 22, fontWeight: '900', marginBottom: 8, textAlign: 'center' },
-    successDesc: { color: '#94A3B8', fontSize: 14, lineHeight: 21, textAlign: 'center', marginBottom: 22 },
+    successTitle: { color: '#0F172A', fontSize: 22, fontWeight: '900', marginBottom: 8, textAlign: 'center' },
+    successDesc: { color: '#475569', fontSize: 14, lineHeight: 21, textAlign: 'center', marginBottom: 22 },
 });

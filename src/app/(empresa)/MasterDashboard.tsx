@@ -99,7 +99,7 @@ export default function MasterDashboardScreen() {
 
                 <View style={styles.headerActions}>
                     <TouchableOpacity style={styles.refreshBtn} onPress={() => void cargarDashboard()}>
-                        <Feather name="refresh-cw" size={15} color="#CBD5E1" />
+                        <Feather name="refresh-cw" size={15} color="#334155" />
                         <Text style={styles.refreshTxt}>Actualizar</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
@@ -114,17 +114,17 @@ export default function MasterDashboardScreen() {
 
             {cargando ? (
                 <View style={styles.loadingBox}>
-                    <ActivityIndicator size="large" color="#6366F1" />
+                    <ActivityIndicator size="large" color="#2563EB" />
                     <Text style={styles.loadingTxt}>Consultando servidores Master y ResiFlow...</Text>
                 </View>
             ) : (
                 <>
                     <View style={styles.kpiGrid}>
-                        <View style={[styles.kpiCard, { borderTopColor: '#6366F1' }]}>
+                        <View style={[styles.kpiCard, { borderTopColor: '#2563EB' }]}>
                             <View style={styles.kpiTop}>
                                 <Text style={styles.kpiLabel}>RESIDENCIALES</Text>
-                                <View style={[styles.kpiIcon, { backgroundColor: 'rgba(99,102,241,0.16)' }]}>
-                                    <MaterialCommunityIcons name="domain" size={18} color="#818CF8" />
+                                <View style={[styles.kpiIcon, { backgroundColor: '#DBEAFE' }]}>
+                                    <MaterialCommunityIcons name="domain" size={18} color="#2563EB" />
                                 </View>
                             </View>
                             <Text style={styles.kpiValue}>{data.totalResidenciales}</Text>
@@ -133,35 +133,35 @@ export default function MasterDashboardScreen() {
                             </Text>
                         </View>
 
-                        <View style={[styles.kpiCard, { borderTopColor: '#34D399' }]}>
+                        <View style={[styles.kpiCard, { borderTopColor: '#059669' }]}>
                             <View style={styles.kpiTop}>
                                 <Text style={styles.kpiLabel}>MRR ACTIVO (MENSUAL)</Text>
-                                <View style={[styles.kpiIcon, { backgroundColor: 'rgba(16,185,129,0.16)' }]}>
-                                    <Feather name="trending-up" size={18} color="#34D399" />
+                                <View style={[styles.kpiIcon, { backgroundColor: '#D1FAE5' }]}>
+                                    <Feather name="trending-up" size={18} color="#059669" />
                                 </View>
                             </View>
-                            <Text style={[styles.kpiValue, { color: '#34D399' }]}>{formatRD(data.mrrActivo)}</Text>
+                            <Text style={[styles.kpiValue, { color: '#059669' }]}>{formatRD(data.mrrActivo)}</Text>
                             <Text style={styles.kpiSub}>
                                 {data.enPrueba} residencial(es) en prueba de 14 días
                             </Text>
                         </View>
 
-                        <View style={[styles.kpiCard, { borderTopColor: '#38BDF8' }]}>
+                        <View style={[styles.kpiCard, { borderTopColor: '#0284C7' }]}>
                             <View style={styles.kpiTop}>
                                 <Text style={styles.kpiLabel}>USUARIOS REGISTRADOS</Text>
-                                <View style={[styles.kpiIcon, { backgroundColor: 'rgba(56,189,248,0.16)' }]}>
-                                    <Feather name="users" size={18} color="#38BDF8" />
+                                <View style={[styles.kpiIcon, { backgroundColor: '#E0F2FE' }]}>
+                                    <Feather name="users" size={18} color="#0284C7" />
                                 </View>
                             </View>
                             <Text style={styles.kpiValue}>{data.totalUsuarios}</Text>
                             <Text style={styles.kpiSub}>Admins, propietarios, inquilinos y seguridad</Text>
                         </View>
 
-                        <View style={[styles.kpiCard, { borderTopColor: '#F59E0B' }]}>
+                        <View style={[styles.kpiCard, { borderTopColor: '#D97706' }]}>
                             <View style={styles.kpiTop}>
                                 <Text style={styles.kpiLabel}>UNIDADES / APTOS</Text>
-                                <View style={[styles.kpiIcon, { backgroundColor: 'rgba(245,158,11,0.16)' }]}>
-                                    <Feather name="home" size={18} color="#FBBF24" />
+                                <View style={[styles.kpiIcon, { backgroundColor: '#FEF3C7' }]}>
+                                    <Feather name="home" size={18} color="#D97706" />
                                 </View>
                             </View>
                             <Text style={styles.kpiValue}>{data.totalUnidades}</Text>
@@ -174,8 +174,8 @@ export default function MasterDashboardScreen() {
                             style={styles.quickCard}
                             onPress={() => router.push('/(empresa)/ModoAuditoria' as any)}
                         >
-                            <View style={[styles.quickIcon, { backgroundColor: 'rgba(99,102,241,0.16)' }]}>
-                                <Feather name="monitor" size={20} color="#818CF8" />
+                            <View style={[styles.quickIcon, { backgroundColor: '#DBEAFE' }]}>
+                                <Feather name="monitor" size={20} color="#2563EB" />
                             </View>
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.quickTitle}>Entrar en Modo Auditoría</Text>
@@ -183,15 +183,15 @@ export default function MasterDashboardScreen() {
                                     Ejecuta el modo Admin o Propietario de cualquier residencial sin salir del Master.
                                 </Text>
                             </View>
-                            <Feather name="arrow-right" size={18} color="#64748B" />
+                            <Feather name="arrow-right" size={18} color="#94A3B8" />
                         </TouchableOpacity>
 
                         <TouchableOpacity
                             style={styles.quickCard}
                             onPress={() => router.push('/(empresa)/ControlUsuario' as any)}
                         >
-                            <View style={[styles.quickIcon, { backgroundColor: 'rgba(56,189,248,0.16)' }]}>
-                                <Feather name="user-plus" size={20} color="#38BDF8" />
+                            <View style={[styles.quickIcon, { backgroundColor: '#E0F2FE' }]}>
+                                <Feather name="user-plus" size={20} color="#0284C7" />
                             </View>
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.quickTitle}>Control Global de Usuarios</Text>
@@ -199,15 +199,15 @@ export default function MasterDashboardScreen() {
                                     Crea usuarios para cualquier residencial, cambia contraseñas o suspende accesos.
                                 </Text>
                             </View>
-                            <Feather name="arrow-right" size={18} color="#64748B" />
+                            <Feather name="arrow-right" size={18} color="#94A3B8" />
                         </TouchableOpacity>
 
                         <TouchableOpacity
                             style={styles.quickCard}
                             onPress={() => router.push('/(empresa)/ActivityLogGlobal' as any)}
                         >
-                            <View style={[styles.quickIcon, { backgroundColor: 'rgba(16,185,129,0.16)' }]}>
-                                <Feather name="activity" size={20} color="#34D399" />
+                            <View style={[styles.quickIcon, { backgroundColor: '#D1FAE5' }]}>
+                                <Feather name="activity" size={20} color="#059669" />
                             </View>
                             <View style={{ flex: 1 }}>
                                 <Text style={styles.quickTitle}>Activity Log Global</Text>
@@ -215,7 +215,7 @@ export default function MasterDashboardScreen() {
                                     Audita cada movimiento del sistema filtrado por fecha, texto y residencial.
                                 </Text>
                             </View>
-                            <Feather name="arrow-right" size={18} color="#64748B" />
+                            <Feather name="arrow-right" size={18} color="#94A3B8" />
                         </TouchableOpacity>
                     </View>
 
@@ -230,7 +230,7 @@ export default function MasterDashboardScreen() {
                                 onPress={() => router.push('/(empresa)/ActivityLogGlobal' as any)}
                             >
                                 <Text style={styles.linkBtnTxt}>Ver historial completo</Text>
-                                <Feather name="arrow-up-right" size={14} color="#818CF8" />
+                                <Feather name="arrow-up-right" size={14} color="#2563EB" />
                             </TouchableOpacity>
                         </View>
 
@@ -264,52 +264,57 @@ export default function MasterDashboardScreen() {
 }
 
 const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: '#0B0E14' },
+    container: { flex: 1, backgroundColor: '#F8FBFF' },
     content: { padding: 26, paddingBottom: 60, maxWidth: 1380, width: '100%', alignSelf: 'center', gap: 22 },
     headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 14 },
-    kicker: { color: '#818CF8', fontSize: 11, fontWeight: '800', letterSpacing: 1, marginBottom: 4 },
-    title: { color: '#F8FAFC', fontSize: 28, fontWeight: '900' },
-    subtitle: { color: '#94A3B8', fontSize: 13.5, marginTop: 4 },
+    kicker: { color: '#2563EB', fontSize: 11, fontWeight: '800', letterSpacing: 1, marginBottom: 4 },
+    title: { color: '#0F172A', fontSize: 28, fontWeight: '900' },
+    subtitle: { color: '#64748B', fontSize: 13.5, marginTop: 4 },
     headerActions: { flexDirection: 'row', gap: 10 },
     refreshBtn: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 7,
-        backgroundColor: '#121722',
+        backgroundColor: '#FFFFFF',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#CBD5E1',
         paddingHorizontal: 14,
         paddingVertical: 11,
         borderRadius: 11,
     },
-    refreshTxt: { color: '#CBD5E1', fontSize: 13, fontWeight: '700' },
+    refreshTxt: { color: '#334155', fontSize: 13, fontWeight: '700' },
     primaryBtn: {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 8,
-        backgroundColor: '#4F46E5',
+        backgroundColor: '#2563EB',
         paddingHorizontal: 16,
         paddingVertical: 11,
         borderRadius: 11,
     },
     primaryBtnTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
     loadingBox: { paddingVertical: 60, alignItems: 'center', gap: 12 },
-    loadingTxt: { color: '#94A3B8', fontSize: 13, fontWeight: '600' },
+    loadingTxt: { color: '#64748B', fontSize: 13, fontWeight: '600' },
     kpiGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
     kpiCard: {
         flex: 1,
         minWidth: 220,
-        backgroundColor: '#121722',
+        backgroundColor: '#FFFFFF',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#E2E8F0',
         borderTopWidth: 3,
         borderRadius: 16,
         padding: 20,
+        shadowColor: '#0F172A',
+        shadowOpacity: 0.04,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 3 },
+        elevation: 2,
     },
     kpiTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
-    kpiLabel: { color: '#94A3B8', fontSize: 10.5, fontWeight: '800', letterSpacing: 0.6 },
+    kpiLabel: { color: '#64748B', fontSize: 10.5, fontWeight: '800', letterSpacing: 0.6 },
     kpiIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-    kpiValue: { color: '#F8FAFC', fontSize: 28, fontWeight: '900', marginBottom: 4 },
+    kpiValue: { color: '#0F172A', fontSize: 28, fontWeight: '900', marginBottom: 4 },
     kpiSub: { color: '#64748B', fontSize: 12, fontWeight: '600' },
     quickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
     quickCard: {
@@ -318,21 +323,31 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         gap: 14,
-        backgroundColor: '#121722',
+        backgroundColor: '#FFFFFF',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#E2E8F0',
         borderRadius: 16,
         padding: 18,
+        shadowColor: '#0F172A',
+        shadowOpacity: 0.03,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 2 },
+        elevation: 1,
     },
     quickIcon: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-    quickTitle: { color: '#F8FAFC', fontSize: 15, fontWeight: '800', marginBottom: 3 },
-    quickSub: { color: '#94A3B8', fontSize: 12, lineHeight: 17 },
+    quickTitle: { color: '#0F172A', fontSize: 15, fontWeight: '800', marginBottom: 3 },
+    quickSub: { color: '#64748B', fontSize: 12, lineHeight: 17 },
     panelCard: {
-        backgroundColor: '#121722',
+        backgroundColor: '#FFFFFF',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#E2E8F0',
         borderRadius: 18,
         padding: 22,
+        shadowColor: '#0F172A',
+        shadowOpacity: 0.04,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 3 },
+        elevation: 2,
     },
     panelHeader: {
         flexDirection: 'row',
@@ -342,38 +357,38 @@ const styles = StyleSheet.create({
         gap: 10,
         marginBottom: 16,
     },
-    panelTitle: { color: '#F8FAFC', fontSize: 17, fontWeight: '800' },
+    panelTitle: { color: '#0F172A', fontSize: 17, fontWeight: '900' },
     panelSub: { color: '#64748B', fontSize: 12, marginTop: 2 },
     linkBtn: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-    linkBtnTxt: { color: '#818CF8', fontSize: 12.5, fontWeight: '800' },
+    linkBtnTxt: { color: '#2563EB', fontSize: 12.5, fontWeight: '800' },
     emptyTxt: { color: '#64748B', fontSize: 13, fontStyle: 'italic', paddingVertical: 14 },
     logRow: {
         flexDirection: 'row',
         alignItems: 'center',
         flexWrap: 'wrap',
         gap: 10,
-        backgroundColor: '#0B1120',
+        backgroundColor: '#F8FAFC',
         borderWidth: 1,
-        borderColor: '#1E293B',
+        borderColor: '#E2E8F0',
         borderRadius: 12,
         paddingVertical: 11,
         paddingHorizontal: 14,
     },
     logResPill: {
-        backgroundColor: 'rgba(99,102,241,0.16)',
+        backgroundColor: '#DBEAFE',
         paddingHorizontal: 9,
         paddingVertical: 4,
         borderRadius: 7,
         maxWidth: 180,
     },
-    logResTxt: { color: '#A5B4FC', fontSize: 11, fontWeight: '800' },
+    logResTxt: { color: '#1D4ED8', fontSize: 11, fontWeight: '800' },
     logCatPill: {
-        backgroundColor: '#1E293B',
+        backgroundColor: '#E2E8F0',
         paddingHorizontal: 8,
         paddingVertical: 4,
         borderRadius: 6,
     },
-    logCatTxt: { color: '#CBD5E1', fontSize: 10.5, fontWeight: '700' },
-    logMsg: { flex: 1, minWidth: 220, color: '#E2E8F0', fontSize: 12.5, fontWeight: '500' },
+    logCatTxt: { color: '#334155', fontSize: 10.5, fontWeight: '700' },
+    logMsg: { flex: 1, minWidth: 220, color: '#1E293B', fontSize: 12.5, fontWeight: '600' },
     logDate: { color: '#64748B', fontSize: 11, fontWeight: '700' },
 });

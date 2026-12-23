@@ -652,7 +652,7 @@ export default function LoginScreen() {
                     return;
                 } else if (savedSession.rol === 'EMPRESA') {
                     if (Platform.OS === 'web') {
-                        router.replace('/(empresa)/dashboard');
+                        SessionStore.logout();
                         return;
                     } else {
                         await SessionStore.logout();
@@ -820,7 +820,7 @@ export default function LoginScreen() {
                 } else if (rolNormalizado === 'SEGURIDAD') {
                     router.replace('/(seguridad)' as any);
                 } else if (rolDB === 'EMPRESA') {
-                    router.replace('/(empresa)/dashboard');
+                    router.replace('/(empresa)/MasterDashboard');
                 } else {
                     router.replace('/(propietario)');
                 }
@@ -861,7 +861,7 @@ export default function LoginScreen() {
             recordarSesion
         );
         ResiAlert.toast('Entrando al Panel Master ResiFlow', 'INFO');
-        router.replace('/(empresa)/dashboard');
+        router.replace('/(empresa)/MasterDashboard');
     };
 
     if (isRestoring) {
