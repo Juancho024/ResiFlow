@@ -16,7 +16,7 @@ jobs:
           username: ${{ secrets.AZURE_USER }}
           key: ${{ secrets.AZURE_SSH_KEY }}
           script: |
-            cd /home/azureuser/resiflow
+            cd /var/www/html/resiflow
             git pull origin master
             npm install
             npm run build
