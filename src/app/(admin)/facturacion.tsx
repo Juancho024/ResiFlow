@@ -2168,9 +2168,9 @@ export default function FacturacionScreen() {
                             </View>
                         </ScrollView>
                     </View>
+                </View>
             </Modal>
-        </Modal>
-</ScrollView>
+        </ScrollView>
 );
 }
 
