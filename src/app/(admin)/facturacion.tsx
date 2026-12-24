@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
     View,
     Text,
@@ -10,6 +10,7 @@ import {
     Modal,
     Image,
     ActivityIndicator,
+    Switch,
     useWindowDimensions,
 } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -17,9 +18,14 @@ import { Feather, Ionicons } from '@expo/vector-icons';
 import { ResiAlert, SessionStore, UserSession } from '../(auth)/login';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
 import * as ImagePicker from 'expo-image-picker';
+import { captureRef } from 'react-native-view-shot';
+import {
+    exportarHtmlAPdf,
+    exportarArchivoImagen,
+    ModoExportacionPdf,
+    sanitizarNombreArchivo,
+} from '../../utils/pdfSaver';
 
 const MEDIA_BASE = 'https://www.jrtechnology.duckdns.org';
 const API_BASE = `${MEDIA_BASE}/systemmanager/api`;
@@ -76,6 +82,17 @@ const extraerBase64Nuevo = (uri: string | null): string | null => {
     return partes.length > 1 ? partes[1] : uri;
 };
 
+const escapeHtml = (valor: any): string =>
+    String(valor ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+
+const formatRD = (num: number): string =>
+    `RD$ ${Number(num || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 export default function FacturacionScreen() {
     const router = useRouter();
     const { width } = useWindowDimensions();
@@ -112,6 +129,14 @@ export default function FacturacionScreen() {
     const [precioM3, setPrecioM3] = useState('137.20');
     const [mensajeGasEnviado, setMensajeGasEnviado] = useState<string | null>(null);
     const [lecturasGas, setLecturasGas] = useState<LecturaGasItem[]>([]);
+
+    // Modal Exportación Unificada (PDF e Imagen JPG)
+    const [modalExportVisible, setModalExportVisible] = useState(false);
+    const [formatoExport, setFormatoExport] = useState<'PDF' | 'JPG'>('PDF');
+    const [nombreExport, setNombreExport] = useState('');
+    const [exportIncluirAnexos, setExportIncluirAnexos] = useState(true);
+    const [exportandoArchivo, setExportandoArchivo] = useState(false);
+    const reportImageRef = useRef<View>(null);
 
     useEffect(() => {
         const currentSession = SessionStore.getSession();
@@ -259,6 +284,31 @@ export default function FacturacionScreen() {
     const mesActualObj = tieneMesEscrito
         ? historialMeses.find((m) => m.mesAnio.toLowerCase().includes(textoBusquedaLimpio)) || historialMeses[0]
         : historialMeses[0];
+
+    const metricasMesActual = (() => {
+        if (!mesActualObj || !mesActualObj.filas) {
+            return { totalRecibido: 0, totalPendiente: 0, unidadesAlDia: 0, totalUnidades: 0, anexosValidos: [] as string[] };
+        }
+        let totalRecibido = 0;
+        let totalPendiente = 0;
+        let unidadesAlDia = 0;
+        mesActualObj.filas.forEach((r) => {
+            if (r.balance >= 0) {
+                totalRecibido += r.montoPagar;
+                unidadesAlDia += 1;
+            } else {
+                totalPendiente += Math.abs(r.balance);
+            }
+        });
+        const anexosValidos = (mesActualObj.facturasUris || []).filter((u): u is string => Boolean(u));
+        return {
+            totalRecibido,
+            totalPendiente,
+            unidadesAlDia,
+            totalUnidades: mesActualObj.filas.length,
+            anexosValidos,
+        };
+    })();
 
     const abrirModalConMesExistente = (existente: MesContable, modo: 'ACTUALIZAR' | 'PUBLICAR_BORRADOR') => {
         const primeraFila = existente.filas[0];
@@ -521,383 +571,652 @@ export default function FacturacionScreen() {
         }
     };
 
-    const construirHTMLInforme = (incluirAnexos: boolean, autoPrintWeb: boolean) => {
+    const abrirModalExportacion = (formatoInicial: 'PDF' | 'JPG') => {
+        if (!mesActualObj || !mesActualObj.filas || mesActualObj.filas.length === 0) {
+            ResiAlert.warning('Sin Datos', 'No hay registros contables cargados para exportar.');
+            return;
+        }
+        const sugerido = sanitizarNombreArchivo(
+            `Informe_Financiero_${mesActualObj.mesAnio.toUpperCase()}`,
+            'Informe_Financiero_ResiFlow'
+        );
+        setFormatoExport(formatoInicial);
+        setNombreExport(sugerido);
+        setExportIncluirAnexos(true);
+        setModalExportVisible(true);
+    };
+
+    // PDF con el mismo lenguaje visual profesional que finanzas.tsx
+    const construirHTMLInforme = (incluirAnexos: boolean) => {
         if (!mesActualObj || !mesActualObj.filas) return '';
 
-        let totalPendiente = 0;
-        let totalRecibido = 0;
+        const nombreRes = session?.torre || `Residencial #${idResidencial}`;
+        const mesLabel = mesActualObj.mesAnio.toUpperCase();
+        const fechaHoy = new Date().toLocaleString('es-DO', {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+        });
+        const tituloArchivo = sanitizarNombreArchivo(nombreExport, `Informe_Financiero_${mesLabel}`);
 
         const filasHTML = mesActualObj.filas
             .map((r, idx) => {
-                if (r.balance < 0) totalPendiente += Math.abs(r.balance);
-                if (r.balance >= 0) totalRecibido += r.montoPagar;
-
-                const claseZebra = idx % 2 !== 0 ? 'class="zebra"' : '';
                 const esAlDia = r.balance >= 0;
-
+                const claseZebra = idx % 2 !== 0 ? 'class="zebra"' : '';
                 return `
-                <tr ${claseZebra}>
-                    <td class="text-center"><b>${r.apto}</b></td>
-                    <td>${r.propietario}</td>
-                    <td class="text-center font-bold ${esAlDia ? 'c-verde' : 'c-rojo'}">${esAlDia ? 'AL DÍA' : 'PENDIENTE'}</td>
-                    <td class="text-right">DOP$ ${r.montoPagar.toFixed(2)}</td>
-                    <td class="text-right">DOP$ ${r.cuotaMensual.toFixed(2)}</td>
-                    <td>${r.descripcion || ''}</td>
-                    <td class="text-right font-bold">DOP$ ${r.montoPagar.toFixed(2)}</td>
-                    <td class="text-right font-bold ${esAlDia ? '' : 'c-rojo'}">DOP$ ${r.balance.toFixed(2)}</td>
-                </tr>`;
+                    <tr ${claseZebra}>
+                        <td><strong>${escapeHtml(r.apto)}</strong></td>
+                        <td>${escapeHtml(r.propietario)}</td>
+                        <td>
+                            <span class="pill ${esAlDia ? 'pill-ok' : 'pill-err'}">
+                                ${esAlDia ? 'AL DÍA' : 'PENDIENTE'}
+                            </span>
+                        </td>
+                        <td class="num-plain">${escapeHtml(formatRD(r.cuotaMensual))}${r.tieneCuotaPersonalizada ? ' *' : ''}</td>
+                        <td>${escapeHtml(r.descripcion || '')}</td>
+                        <td class="num-plain">${escapeHtml(formatRD(r.montoPagar))}</td>
+                        <td class="num ${esAlDia ? 'st-ok' : 'st-err'}">
+                            ${r.balance >= 0 ? '+' : ''}${escapeHtml(formatRD(r.balance))}
+                        </td>
+                    </tr>`;
             })
             .join('');
 
-        const anexosImagenesHTML = incluirAnexos
-            ? mesActualObj.facturasUris
-            ?.filter((uri) => uri)
-            .map(
-                (uri, idx) => `
-                <div class="page-break"></div>
-                <div class="img-container">
-                    <div class="img-title">ANEXO DE PAGO #${idx + 1}</div>
-                    <img src="${uri}" class="receipt-img" />
-                </div>
-            `
-            )
-            .join('') || ''
-            : '';
-
-        const fechaActual = new Date();
-        const fechaStr = `${fechaActual.getDate().toString().padStart(2, '0')}/${(fechaActual.getMonth() + 1)
-            .toString()
-            .padStart(2, '0')}/${fechaActual.getFullYear()} ${fechaActual
-            .getHours()
-            .toString()
-            .padStart(2, '0')}:${fechaActual.getMinutes().toString().padStart(2, '0')}`;
-
-        return `
-            <html>
-                <head>
-                    <meta charset="utf-8" />
-                    <title>INFORME FINANCIERO - ${mesActualObj.mesAnio.toUpperCase()}</title>
-                    <style>
-                        @page { size: letter; margin: 15mm; }
-                        body { font-family: 'Helvetica', 'Arial', sans-serif; color: #000; font-size: 11px; margin: 0; padding: 10px; }
-                        .titulo-principal { text-align: center; color: #2C3E50; font-size: 18px; font-weight: bold; margin-bottom: 20px; }
-                        .tabla-resumen { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
-                        .tabla-resumen td { background-color: #2C3E50; text-align: center; padding: 12px; border: 2px solid white; }
-                        .resumen-lbl { color: white; font-size: 11px; margin-bottom: 4px; }
-                        .resumen-val { color: white; font-size: 16px; font-weight: bold; }
-                        .val-rojo { color: #ff6666; }
-                        .tabla-main { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
-                        .tabla-main th { background-color: #2C3E50; color: white; padding: 8px; font-size: 11px; }
-                        .tabla-main td { padding: 6px 8px; border-bottom: 1px solid #E2E8F0; font-size: 11px; }
-                        .zebra { background-color: #F5F5F5; }
-                        .text-center { text-align: center; }
-                        .text-right { text-align: right; }
-                        .font-bold { font-weight: bold; }
-                        .c-verde { color: #27AE60; }
-                        .c-rojo { color: #C0392B; }
-                        .footer { margin-top: 30px; width: 100%; font-size: 10px; color: gray; display: flex; justify-content: space-between; }
-                        .page-break { page-break-before: always; }
-                        .img-container { text-align: center; margin-top: 40px; }
-                        .img-title { font-size: 16px; font-weight: bold; color: #2C3E50; margin-bottom: 20px; }
-                        .receipt-img { max-width: 90%; max-height: 750px; border: 1px solid gray; }
-                    </style>
-                </head>
-                <body>
-                    <div class="titulo-principal">INFORME FINANCIERO - ${mesActualObj.mesAnio.toUpperCase()}</div>
-                    <table class="tabla-resumen">
-                        <tr>
-                            <td><div class="resumen-lbl">TOTAL RECIBIDO</div><div class="resumen-val">DOP$ ${totalRecibido.toFixed(2)}</div></td>
-                            <td><div class="resumen-lbl">CUOTA BASE</div><div class="resumen-val">DOP$ ${(mesActualObj.montoFinalRecibos || 0).toFixed(2)}</div></td>
-                            <td><div class="resumen-lbl">A PAGAR</div><div class="resumen-val">DOP$ ${(mesActualObj.montoFinalRecibos || 0).toFixed(2)}</div></td>
-                            <td><div class="resumen-lbl">PENDIENTE</div><div class="resumen-val val-rojo">DOP$ ${totalPendiente.toFixed(2)}</div></td>
-                        </tr>
-                    </table>
-                    <table class="tabla-main">
-                        <thead>
-                            <tr>
-                                <th>Apto</th>
-                                <th style="text-align: left">Propietario</th>
-                                <th>Estado</th>
-                                <th style="text-align: right">Recibido</th>
-                                <th style="text-align: right">Cuota</th>
-                                <th style="text-align: left">Descripción</th>
-                                <th style="text-align: right">A Pagar</th>
-                                <th style="text-align: right">Balance</th>
-                            </tr>
-                        </thead>
-                        <tbody>${filasHTML}</tbody>
-                    </table>
-                    <div class="footer">
-                        <span>Generado el: ${fechaStr} | ResiFlow Administrativo</span>
-                        <span>ResiFlow v5.3.0</span>
+        const anexosHTML =
+            incluirAnexos && metricasMesActual.anexosValidos.length > 0
+                ? `
+                <section class="anexos-section">
+                    <div class="owner-banner">
+                        <div>
+                            <h2>Anexos y Soportes de Facturas (${metricasMesActual.anexosValidos.length})</h2>
+                            <p>Comprobantes de gastos correspondientes al período ${escapeHtml(mesLabel)}</p>
+                        </div>
+                        <div class="owner-total">${escapeHtml(mesLabel)}</div>
                     </div>
-                    ${anexosImagenesHTML}
-                    ${autoPrintWeb ? '<script>window.onload = function() { window.print(); }</script>' : ''}
-                </body>
-            </html>
-        `;
+                    ${metricasMesActual.anexosValidos
+                    .map(
+                        (uri, idx) => `
+                            <div class="voucher-card">
+                                <div class="voucher-card-head">
+                                    <div>
+                                        <div class="vc-title">Anexo de Factura #${idx + 1}</div>
+                                        <div class="vc-meta">${escapeHtml(nombreRes)} • Período ${escapeHtml(mesLabel)}</div>
+                                    </div>
+                                    <span class="pill pill-mant">SOPORTE</span>
+                                </div>
+                                <div class="img-box">
+                                    <img src="${escapeHtml(uri)}" alt="Anexo ${idx + 1}" />
+                                </div>
+                            </div>`
+                    )
+                    .join('')}
+                </section>`
+                : '';
+
+        return `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<title>${escapeHtml(tituloArchivo)}</title>
+<style>
+    * { box-sizing: border-box; }
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        color: #0F172A;
+        background: #FFFFFF;
+        margin: 0;
+        padding: 24px;
+        font-size: 12px;
+        line-height: 1.45;
+    }
+    .doc-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        border-bottom: 3px solid #1E1B4B;
+        padding-bottom: 14px;
+        margin-bottom: 18px;
+        gap: 16px;
+    }
+    .doc-brand { font-size: 11px; font-weight: 800; letter-spacing: 1px; color: #4F46E5; text-transform: uppercase; }
+    .doc-title { font-size: 22px; font-weight: 900; margin: 4px 0 4px 0; color: #0F172A; }
+    .doc-sub { font-size: 12px; color: #475569; margin: 0; }
+    .doc-meta-box {
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-radius: 10px;
+        padding: 10px 14px;
+        min-width: 230px;
+        font-size: 11px;
+    }
+    .doc-meta-box div { margin-bottom: 3px; }
+    .kpi-grid {
+        display: flex;
+        gap: 10px;
+        margin-bottom: 20px;
+        flex-wrap: wrap;
+    }
+    .kpi {
+        flex: 1;
+        min-width: 130px;
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-top: 3px solid #4F46E5;
+        border-radius: 10px;
+        padding: 10px 12px;
+    }
+    .kpi.total { border-top-color: #059669; background: #ECFDF5; }
+    .kpi.extra { border-top-color: #0F766E; }
+    .kpi.danger { border-top-color: #DC2626; background: #FEF2F2; }
+    .kpi-lbl { font-size: 10px; font-weight: 800; color: #64748B; text-transform: uppercase; }
+    .kpi-val { font-size: 15px; font-weight: 900; color: #0F172A; margin-top: 3px; }
+    .kpi.danger .kpi-val { color: #B91C1C; }
+    .owner-banner {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        background: #1E1B4B;
+        color: #FFFFFF;
+        padding: 12px 16px;
+        border-radius: 10px;
+        margin-bottom: 10px;
+        break-after: avoid;
+        page-break-after: avoid;
+    }
+    .owner-banner h2 { margin: 0; font-size: 15px; font-weight: 800; }
+    .owner-banner p { margin: 3px 0 0 0; font-size: 11px; color: #CBD5E1; }
+    .owner-total { font-size: 15px; font-weight: 900; color: #6EE7B7; white-space: nowrap; }
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-bottom: 16px;
+        font-size: 11px;
+    }
+    th {
+        background: #F1F5F9;
+        color: #334155;
+        text-align: left;
+        padding: 8px;
+        font-weight: 800;
+        border-bottom: 2px solid #CBD5E1;
+    }
+    td {
+        padding: 7px 8px;
+        border-bottom: 1px solid #E2E8F0;
+        vertical-align: top;
+    }
+    tr.zebra td { background: #F8FAFC; }
+    td.num { text-align: right; font-weight: 800; white-space: nowrap; }
+    td.num-plain { text-align: right; font-weight: 600; white-space: nowrap; color: #334155; }
+    .pill {
+        display: inline-block;
+        padding: 2px 7px;
+        border-radius: 6px;
+        font-size: 9.5px;
+        font-weight: 800;
+        text-transform: uppercase;
+    }
+    .pill-mant { background: #E0E7FF; color: #3730A3; }
+    .pill-ok { background: #DCFCE7; color: #166534; }
+    .pill-err { background: #FEE2E2; color: #991B1B; }
+    .st-ok { color: #059669; }
+    .st-err { color: #DC2626; }
+    .anexos-section { margin-top: 22px; }
+    .voucher-card {
+        border: 1px solid #CBD5E1;
+        border-radius: 12px;
+        padding: 12px 14px;
+        margin-bottom: 14px;
+        background: #FFFFFF;
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }
+    .voucher-card-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        border-bottom: 1px solid #E2E8F0;
+        padding-bottom: 8px;
+        margin-bottom: 8px;
+        gap: 10px;
+    }
+    .vc-title { font-size: 13px; font-weight: 800; color: #0F172A; }
+    .vc-meta { font-size: 10.5px; color: #64748B; margin-top: 2px; }
+    .img-box {
+        text-align: center;
+        background: #F8FAFC;
+        border: 1px dashed #CBD5E1;
+        border-radius: 8px;
+        padding: 8px;
+    }
+    .img-box img {
+        max-width: 100%;
+        max-height: 440px;
+        object-fit: contain;
+        border-radius: 6px;
+    }
+    .footer-note {
+        margin-top: 22px;
+        padding-top: 10px;
+        border-top: 1px solid #E2E8F0;
+        text-align: center;
+        color: #64748B;
+        font-size: 10.5px;
+    }
+    @media print {
+        body { padding: 10px; }
+        @page { margin: 12mm; }
+    }
+</style>
+</head>
+<body>
+    <header class="doc-header">
+        <div>
+            <div class="doc-brand">ResiFlow • Control Contable y Facturación</div>
+            <h1 class="doc-title">Informe Financiero — ${escapeHtml(mesLabel)}</h1>
+            <p class="doc-sub">${escapeHtml(nombreRes)} • Emitido el ${escapeHtml(fechaHoy)}</p>
+        </div>
+        <div class="doc-meta-box">
+            <div><strong>Período:</strong> ${escapeHtml(mesLabel)}</div>
+            <div><strong>Estado:</strong> ${escapeHtml(mesActualObj.estado || 'PUBLICADO')}</div>
+            <div><strong>Unidades:</strong> ${metricasMesActual.totalUnidades} apartamentos</div>
+            <div><strong>Cuota Base:</strong> ${escapeHtml(formatRD(mesActualObj.montoFinalRecibos || 0))}</div>
+        </div>
+    </header>
+
+    <section class="kpi-grid">
+        <div class="kpi total">
+            <div class="kpi-lbl">Total Recibido</div>
+            <div class="kpi-val">${escapeHtml(formatRD(metricasMesActual.totalRecibido))}</div>
+        </div>
+        <div class="kpi">
+            <div class="kpi-lbl">Cuota Base General</div>
+            <div class="kpi-val">${escapeHtml(formatRD(mesActualObj.montoFinalRecibos || 0))}</div>
+        </div>
+        <div class="kpi extra">
+            <div class="kpi-lbl">Unidades Al Día</div>
+            <div class="kpi-val">${metricasMesActual.unidadesAlDia} / ${metricasMesActual.totalUnidades}</div>
+        </div>
+        <div class="kpi danger">
+            <div class="kpi-lbl">Pendiente por Cobrar</div>
+            <div class="kpi-val">${escapeHtml(formatRD(metricasMesActual.totalPendiente))}</div>
+        </div>
+    </section>
+
+    <section>
+        <div class="owner-banner">
+            <div>
+                <h2>Desglose por Apartamento — ${escapeHtml(mesLabel)}</h2>
+                <p>Las cuotas marcadas con (*) corresponden a cuota base personalizada por unidad</p>
+            </div>
+            <div class="owner-total">${metricasMesActual.totalUnidades} Unidades</div>
+        </div>
+
+        <table>
+            <thead>
+                <tr>
+                    <th style="width:62px;">Apto</th>
+                    <th style="width:155px;">Propietario</th>
+                    <th style="width:88px;">Estado</th>
+                    <th style="width:100px;text-align:right;">Cuota</th>
+                    <th>Descripción</th>
+                    <th style="width:100px;text-align:right;">A Pagar</th>
+                    <th style="width:110px;text-align:right;">Balance</th>
+                </tr>
+            </thead>
+            <tbody>${filasHTML}</tbody>
+        </table>
+    </section>
+
+    ${anexosHTML}
+
+    <footer class="footer-note">
+        Documento generado automáticamente por ResiFlow • ${escapeHtml(nombreRes)} • ${metricasMesActual.totalUnidades} unidad(es) reportada(s).
+    </footer>
+</body>
+</html>`;
     };
 
-    const descargarIMGContabilidad = async () => {
-        if (!mesActualObj || !mesActualObj.filas) {
-            ResiAlert.warning('Sin Datos', 'No hay registros cargados.');
-            return;
-        }
+    // Genera JPG de alta resolución en Web con el mismo diseño corporativo de finanzas.tsx (descarga directa)
+    const generarDataUrlJpgWeb = (): string => {
+        if (!mesActualObj || typeof document === 'undefined') return '';
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return '';
 
-        if (Platform.OS === 'web' && typeof window !== 'undefined') {
-            let totalPendiente = 0;
-            let totalRecibido = 0;
+        const nombreRes = session?.torre || `Residencial #${idResidencial}`;
+        const mesLabel = mesActualObj.mesAnio.toUpperCase();
+        const fechaHoy = new Date().toLocaleString('es-DO', {
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+        });
 
-            mesActualObj.filas.forEach((r) => {
-                if (r.balance < 0) totalPendiente += Math.abs(r.balance);
-                if (r.balance >= 0) totalRecibido += r.montoPagar;
+        const W = 1280;
+        const PAD = 44;
+        const CONTENT_W = W - PAD * 2;
+        const COL_W = [82, 220, 128, 145, 315, 145, 157]; // suma = 1192 = CONTENT_W
+
+        const wrapLines = (text: string, maxW: number): string[] => {
+            const words = String(text || '').split(' ');
+            const lines: string[] = [];
+            let current = '';
+            for (const word of words) {
+                const test = current ? `${current} ${word}` : word;
+                if (ctx.measureText(test).width > maxW && current) {
+                    lines.push(current);
+                    current = word;
+                } else {
+                    current = test;
+                }
+            }
+            if (current) lines.push(current);
+            return lines.length > 0 ? lines : [''];
+        };
+
+        ctx.font = '15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+        const rowHeights = mesActualObj.filas.map((f) => {
+            const lines = wrapLines(f.descripcion || '', COL_W[4] - 20);
+            return Math.max(46, lines.length * 20 + 20);
+        });
+
+        const totalRowsH = rowHeights.reduce((a, b) => a + b, 0);
+        const H = 370 + totalRowsH + 74;
+
+        canvas.width = W;
+        canvas.height = H;
+
+        // Fondo blanco limpio
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, W, H);
+
+        // Helper rectángulo redondeado
+        const roundRect = (x: number, y: number, w: number, h: number, r: number) => {
+            ctx.beginPath();
+            ctx.moveTo(x + r, y);
+            ctx.lineTo(x + w - r, y);
+            ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+            ctx.lineTo(x + w, y + h - r);
+            ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+            ctx.lineTo(x + r, y + h);
+            ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+            ctx.lineTo(x, y + r);
+            ctx.quadraticCurveTo(x, y, x + r, y);
+            ctx.closePath();
+        };
+
+        // Header corporativo
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#4F46E5';
+        ctx.font = '800 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+        ctx.fillText('RESIFLOW • CONTROL CONTABLE Y FACTURACIÓN', PAD, 56);
+
+        ctx.fillStyle = '#0F172A';
+        ctx.font = '900 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+        ctx.fillText(`Informe Financiero — ${mesLabel}`, PAD, 92);
+
+        ctx.fillStyle = '#475569';
+        ctx.font = '500 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+        ctx.fillText(`${nombreRes} • Emitido el ${fechaHoy}`, PAD, 118);
+
+        // Caja de metadatos derecha
+        roundRect(W - PAD - 290, 38, 290, 84, 10);
+        ctx.fillStyle = '#F8FAFC';
+        ctx.fill();
+        ctx.strokeStyle = '#E2E8F0';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.fillStyle = '#334155';
+        ctx.font = '700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+        ctx.fillText(`Período: ${mesLabel}`, W - PAD - 274, 62);
+        ctx.fillText(`Estado: ${mesActualObj.estado || 'PUBLICADO'}`, W - PAD - 274, 83);
+        ctx.fillText(`Unidades: ${metricasMesActual.totalUnidades} apartamentos`, W - PAD - 274, 104);
+
+        // Línea separadora #1E1B4B
+        ctx.fillStyle = '#1E1B4B';
+        ctx.fillRect(PAD, 138, CONTENT_W, 3);
+
+        // 4 KPI Cards
+        const kpis = [
+            { lbl: 'TOTAL RECIBIDO', val: formatRD(metricasMesActual.totalRecibido), top: '#059669', bg: '#ECFDF5', valColor: '#065F46' },
+            { lbl: 'CUOTA BASE GENERAL', val: formatRD(mesActualObj.montoFinalRecibos || 0), top: '#4F46E5', bg: '#F8FAFC', valColor: '#0F172A' },
+            { lbl: 'UNIDADES AL DÍA', val: `${metricasMesActual.unidadesAlDia} / ${metricasMesActual.totalUnidades}`, top: '#0F766E', bg: '#F8FAFC', valColor: '#0F172A' },
+            { lbl: 'PENDIENTE POR COBRAR', val: formatRD(metricasMesActual.totalPendiente), top: '#DC2626', bg: '#FEF2F2', valColor: '#B91C1C' },
+        ];
+        const kpiGap = 14;
+        const kpiW = (CONTENT_W - kpiGap * 3) / 4;
+        kpis.forEach((k, i) => {
+            const x = PAD + i * (kpiW + kpiGap);
+            const y = 160;
+            roundRect(x, y, kpiW, 82, 10);
+            ctx.fillStyle = k.bg;
+            ctx.fill();
+            ctx.strokeStyle = '#E2E8F0';
+            ctx.stroke();
+            ctx.fillStyle = k.top;
+            ctx.fillRect(x + 1, y, kpiW - 2, 4);
+
+            ctx.textAlign = 'left';
+            ctx.fillStyle = '#64748B';
+            ctx.font = '800 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+            ctx.fillText(k.lbl, x + 16, y + 30);
+
+            ctx.fillStyle = k.valColor;
+            ctx.font = '900 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+            ctx.fillText(k.val, x + 16, y + 62);
+        });
+
+        // Banner tabla (#1E1B4B)
+        let y = 262;
+        roundRect(PAD, y, CONTENT_W, 54, 10);
+        ctx.fillStyle = '#1E1B4B';
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'left';
+        ctx.font = '800 17px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+        ctx.fillText(`Desglose por Apartamento — ${mesLabel}`, PAD + 18, y + 26);
+        ctx.fillStyle = '#CBD5E1';
+        ctx.font = '500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+        ctx.fillText('Las cuotas con (*) tienen cuota base personalizada por unidad', PAD + 18, y + 44);
+        ctx.fillStyle = '#6EE7B7';
+        ctx.textAlign = 'right';
+        ctx.font = '900 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+        ctx.fillText(`${metricasMesActual.totalUnidades} Unidades`, W - PAD - 18, y + 34);
+
+        // Encabezados de tabla
+        y += 64;
+        ctx.fillStyle = '#F1F5F9';
+        ctx.fillRect(PAD, y, CONTENT_W, 38);
+        ctx.fillStyle = '#CBD5E1';
+        ctx.fillRect(PAD, y + 36, CONTENT_W, 2);
+
+        const headers = ['APTO', 'PROPIETARIO', 'ESTADO', 'CUOTA', 'DESCRIPCIÓN', 'A PAGAR', 'BALANCE'];
+        const aligns: CanvasTextAlign[] = ['left', 'left', 'center', 'right', 'left', 'right', 'right'];
+        ctx.fillStyle = '#334155';
+        ctx.font = '800 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+        let cx = PAD;
+        headers.forEach((h, i) => {
+            ctx.textAlign = aligns[i];
+            const tx = aligns[i] === 'center' ? cx + COL_W[i] / 2 : aligns[i] === 'right' ? cx + COL_W[i] - 12 : cx + 12;
+            ctx.fillText(h, tx, y + 24);
+            cx += COL_W[i];
+        });
+        y += 38;
+
+        // Filas
+        mesActualObj.filas.forEach((f, idx) => {
+            const rh = rowHeights[idx];
+            if (idx % 2 === 1) {
+                ctx.fillStyle = '#F8FAFC';
+                ctx.fillRect(PAD, y, CONTENT_W, rh);
+            }
+            ctx.fillStyle = '#E2E8F0';
+            ctx.fillRect(PAD, y + rh - 1, CONTENT_W, 1);
+
+            const midY = y + rh / 2 + 5;
+            const esAlDia = f.balance >= 0;
+            let fx = PAD;
+
+            // Apto
+            ctx.textAlign = 'left';
+            ctx.fillStyle = '#0F172A';
+            ctx.font = '800 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+            ctx.fillText(f.apto, fx + 12, midY);
+            fx += COL_W[0];
+
+            // Propietario
+            ctx.font = '600 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+            ctx.fillText(f.propietario.slice(0, 24), fx + 12, midY);
+            fx += COL_W[1];
+
+            // Estado pill
+            roundRect(fx + 16, y + rh / 2 - 12, COL_W[2] - 32, 24, 6);
+            ctx.fillStyle = esAlDia ? '#DCFCE7' : '#FEE2E2';
+            ctx.fill();
+            ctx.fillStyle = esAlDia ? '#166534' : '#991B1B';
+            ctx.textAlign = 'center';
+            ctx.font = '800 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+            ctx.fillText(esAlDia ? 'AL DÍA' : 'PENDIENTE', fx + COL_W[2] / 2, y + rh / 2 + 4);
+            fx += COL_W[2];
+
+            // Cuota
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#334155';
+            ctx.font = '600 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+            ctx.fillText(`${formatRD(f.cuotaMensual)}${f.tieneCuotaPersonalizada ? ' *' : ''}`, fx + COL_W[3] - 12, midY);
+            fx += COL_W[3];
+
+            // Descripción
+            ctx.textAlign = 'left';
+            ctx.fillStyle = '#475569';
+            ctx.font = '500 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+            const lines = wrapLines(f.descripcion || '', COL_W[4] - 20);
+            lines.forEach((ln, li) => {
+                ctx.fillText(ln, fx + 10, y + 24 + li * 20);
             });
+            fx += COL_W[4];
 
-            const fechaActual = new Date();
-            const fechaStr = `${fechaActual.getDate().toString().padStart(2, '0')}/${(fechaActual.getMonth() + 1)
-                .toString()
-                .padStart(2, '0')}/${fechaActual.getFullYear()} ${fechaActual
-                .getHours()
-                .toString()
-                .padStart(2, '0')}:${fechaActual.getMinutes().toString().padStart(2, '0')}`;
+            // A Pagar
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#0F172A';
+            ctx.font = '700 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+            ctx.fillText(formatRD(f.montoPagar), fx + COL_W[5] - 12, midY);
+            fx += COL_W[5];
 
-            const win = window.open('', '_blank');
-            if (win) {
-                win.document.write(`
-                    <html>
-                        <head>
-                            <title>Generando Imagen...</title>
-                            <style>
-                                body { background: #f0f2f5; display: flex; flex-direction: column; align-items: center; font-family: sans-serif; padding: 20px; }
-                                #canvas { display: none; }
-                                .loading { font-size: 16px; font-weight: bold; color: #2C3E50; }
-                            </style>
-                        </head>
-                        <body>
-                            <div class="loading">Procesando y descargando imagen JPG de alta calidad...</div>
-                            <canvas id="canvas"></canvas>
-                            <script>
-                                window.onload = function() {
-                                    const canvas = document.getElementById('canvas');
-                                    const ctx = canvas.getContext('2d');
-                                    const mesCuota = "${mesActualObj.mesAnio.toUpperCase()}";
-                                    const totalRecibido = ${totalRecibido};
-                                    const cuota = ${mesActualObj.montoFinalRecibos || 0};
-                                    const aPagar = ${mesActualObj.montoFinalRecibos || 0};
-                                    const pendiente = ${totalPendiente};
-                                    const filas = ${JSON.stringify(mesActualObj.filas)};
-                                    const fechaGen = "${fechaStr}";
+            // Balance
+            ctx.fillStyle = esAlDia ? '#059669' : '#DC2626';
+            ctx.font = '800 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+            ctx.fillText(`${esAlDia ? '+' : ''}${formatRD(f.balance)}`, fx + COL_W[6] - 12, midY);
 
-                                    const W = 1200;
-                                    const PADDING = 40;
-                                    const COL_WEIGHTS = [0.8, 1.6, 1.6, 2.0, 1.8, 3.0, 2.0, 2.0];
-                                    const TOTAL_WEIGHT = COL_WEIGHTS.reduce((a,b)=>a+b, 0);
-                                    const ANCHO_DISP = W - (PADDING * 2);
-                                    const anchos = COL_WEIGHTS.map(w => (w / TOTAL_WEIGHT) * ANCHO_DISP);
+            y += rh;
+        });
 
-                                    const C_AZUL = '#2C3E50';
-                                    const C_ZEBRA = '#F5F5F5';
-                                    const C_VERDE = '#27AE60';
-                                    const C_ROJO = '#C0392B';
-                                    const C_NEGRO = '#000000';
-                                    const C_BLANCO = '#FFFFFF';
+        // Footer
+        ctx.fillStyle = '#E2E8F0';
+        ctx.fillRect(PAD, y + 18, CONTENT_W, 1);
+        ctx.fillStyle = '#64748B';
+        ctx.textAlign = 'center';
+        ctx.font = '500 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+        ctx.fillText(`Documento generado automáticamente por ResiFlow • ${nombreRes}`, W / 2, y + 44);
 
-                                    function wrapText(context, text, x, y, maxWidth, lineHeight) {
-                                        const words = text.split(' ');
-                                        let line = '';
-                                        let currentY = y;
-                                        for(let n = 0; n < words.length; n++) {
-                                            const testLine = line + words[n] + ' ';
-                                            if (context.measureText(testLine).width > maxWidth && n > 0) {
-                                                context.fillText(line, x, currentY);
-                                                line = words[n] + ' ';
-                                                currentY += lineHeight;
-                                            } else {
-                                                line = testLine;
-                                            }
-                                        }
-                                        context.fillText(line, x, currentY);
-                                        return currentY + lineHeight;
-                                    }
-
-                                    const fmtMoney = (val) => "DOP$ " + parseFloat(val).toFixed(2);
-                                    ctx.font = '19px sans-serif';
-                                    let H = 600;
-                                    const alturasFilas = [];
-                                    filas.forEach(f => {
-                                        const anchoDesc = anchos[5] - 20;
-                                        const words = (f.descripcion || '').split(' ');
-                                        let line = '';
-                                        let lineCount = 1;
-                                        for(let n=0; n<words.length; n++){
-                                            let testLine = line + words[n] + ' ';
-                                            if(ctx.measureText(testLine).width > anchoDesc && n > 0){
-                                                lineCount++;
-                                                line = words[n] + ' ';
-                                            } else { line = testLine; }
-                                        }
-                                        const alto = Math.max(50, (lineCount * 24) + 20);
-                                        alturasFilas.push(alto);
-                                        H += alto;
-                                    });
-
-                                    canvas.width = W;
-                                    canvas.height = H;
-                                    ctx.fillStyle = C_BLANCO;
-                                    ctx.fillRect(0, 0, W, H);
-
-                                    let currentY = PADDING + 40;
-                                    ctx.fillStyle = C_AZUL;
-                                    ctx.font = 'bold 36px sans-serif';
-                                    ctx.textAlign = 'center';
-                                    ctx.fillText("INFORME FINANCIERO - " + mesCuota, W/2, currentY);
-                                    currentY += 60;
-
-                                    const anchoCaja = (W - (PADDING * 2)) / 4;
-                                    const cajas = [
-                                        { title: 'TOTAL RECIBIDO', val: totalRecibido },
-                                        { title: 'CUOTA', val: cuota },
-                                        { title: 'MONTO A PAGAR', val: aPagar },
-                                        { title: 'PENDIENTE', val: pendiente, isPendiente: true }
-                                    ];
-
-                                    let cX = PADDING;
-                                    cajas.forEach(c => {
-                                        ctx.fillStyle = C_AZUL;
-                                        ctx.fillRect(cX + 5, currentY, anchoCaja - 10, 100);
-                                        ctx.fillStyle = C_BLANCO;
-                                        ctx.font = '18px sans-serif';
-                                        ctx.textAlign = 'center';
-                                        ctx.fillText(c.title, cX + anchoCaja/2, currentY + 35);
-                                        ctx.font = 'bold 26px sans-serif';
-                                        if(c.isPendiente && c.val > 0) ctx.fillStyle = '#ff6666';
-                                        ctx.fillText(fmtMoney(c.val), cX + anchoCaja/2, currentY + 75);
-                                        cX += anchoCaja;
-                                    });
-                                    currentY += 140;
-
-                                    ctx.fillStyle = C_AZUL;
-                                    ctx.fillRect(PADDING, currentY, W - (PADDING * 2), 60);
-                                    ctx.fillStyle = C_BLANCO;
-                                    ctx.font = 'bold 20px sans-serif';
-                                    ctx.textAlign = 'center';
-                                    const headers = ["Apto", "Propietario", "Estado", "Recibido", "Cuota", "Descripción", "A Pagar", "Balance"];
-
-                                    let hX = PADDING;
-                                    headers.forEach((h, i) => {
-                                        ctx.fillText(h, hX + (anchos[i]/2), currentY + 38);
-                                        hX += anchos[i];
-                                    });
-                                    currentY += 60;
-
-                                    let isPar = false;
-                                    filas.forEach((f, idx) => {
-                                        const aFila = alturasFilas[idx];
-                                        if(isPar) {
-                                            ctx.fillStyle = C_ZEBRA;
-                                            ctx.fillRect(PADDING, currentY, W - (PADDING * 2), aFila);
-                                        }
-                                        isPar = !isPar;
-
-                                        let fX = PADDING;
-                                        const yCentro = currentY + (aFila/2) + 6;
-                                        const drawText = (txt, ancho, align, bold, color) => {
-                                            ctx.fillStyle = color;
-                                            ctx.font = (bold ? 'bold ' : '') + '19px sans-serif';
-                                            ctx.textAlign = align;
-                                            let px = align === 'center' ? fX + (ancho/2) : (align === 'right' ? fX + ancho - 10 : fX + 10);
-                                            ctx.fillText(txt, px, yCentro);
-                                            fX += ancho;
-                                        };
-
-                                        drawText(f.apto, anchos[0], 'center', true, C_NEGRO);
-                                        drawText(f.propietario, anchos[1], 'left', false, C_NEGRO);
-                                        const alDia = f.balance >= 0;
-                                        drawText(alDia ? "AL DÍA" : "PENDIENTE", anchos[2], 'center', true, alDia ? C_VERDE : C_ROJO);
-                                        drawText(fmtMoney(f.montoPagar), anchos[3], 'right', false, C_NEGRO);
-                                        drawText(fmtMoney(f.cuotaMensual), anchos[4], 'right', false, C_NEGRO);
-
-                                        ctx.fillStyle = C_NEGRO;
-                                        ctx.font = '19px sans-serif';
-                                        ctx.textAlign = 'left';
-                                        wrapText(ctx, f.descripcion || '', fX + 10, currentY + 28, anchos[5] - 20, 24);
-                                        fX += anchos[5];
-
-                                        drawText(fmtMoney(f.montoPagar), anchos[6], 'right', true, C_NEGRO);
-                                        drawText(fmtMoney(f.balance), anchos[7], 'right', true, f.balance < 0 ? C_ROJO : C_NEGRO);
-                                        currentY += aFila;
-                                    });
-
-                                    currentY += 40;
-                                    ctx.fillStyle = '#888888';
-                                    ctx.font = '18px sans-serif';
-                                    ctx.textAlign = 'left';
-                                    ctx.fillText("Generado el: " + fechaGen + " | ResiFlow Administrativo", PADDING, currentY);
-
-                                    const imgData = canvas.toDataURL("image/jpeg", 1.0);
-                                    const link = document.createElement('a');
-                                    link.download = "Informe_Financiero_" + mesCuota.replace(' ', '_') + ".jpg";
-                                    link.href = imgData;
-                                    link.click();
-                                    document.querySelector('.loading').innerText = "¡Imagen JPG descargada con éxito!";
-                                };
-                            </script>
-                        </body>
-                    </html>
-                `);
-                win.document.close();
-            }
-        } else {
-            try {
-                const htmlResumen = construirHTMLInforme(false, false);
-                const { uri } = await Print.printToFileAsync({ html: htmlResumen });
-                if (await Sharing.isAvailableAsync()) {
-                    await Sharing.shareAsync(uri, {
-                        mimeType: 'application/pdf',
-                        dialogTitle: `Informe Financiero - ${mesActualObj.mesAnio.toUpperCase()}`,
-                    });
-                } else {
-                    ResiAlert.success('Informe Generado', `Archivo guardado en: ${uri}`);
-                }
-            } catch (error) {
-                ResiAlert.error('Error', 'No se pudo generar el informe en este dispositivo.');
-            }
-        }
+        return canvas.toDataURL('image/jpeg', 0.96);
     };
 
-    const descargarPDFContabilidad = async () => {
+    const ejecutarExportacion = async (modo: ModoExportacionPdf = 'GUARDAR') => {
         if (!mesActualObj || !mesActualObj.filas) {
             ResiAlert.warning('Sin Datos', 'No hay registros cargados.');
             return;
         }
 
-        if (Platform.OS === 'web' && typeof window !== 'undefined') {
-            const htmlWeb = construirHTMLInforme(true, true);
-            const win = window.open('', '_blank');
-            if (win) {
-                win.document.write(htmlWeb);
-                win.document.close();
-            }
-        } else {
-            try {
-                const htmlMovil = construirHTMLInforme(true, false);
-                const { uri } = await Print.printToFileAsync({ html: htmlMovil });
-                if (await Sharing.isAvailableAsync()) {
-                    await Sharing.shareAsync(uri, {
-                        mimeType: 'application/pdf',
-                        dialogTitle: `PDF Contabilidad - ${mesActualObj.mesAnio.toUpperCase()}`,
-                    });
-                } else {
-                    ResiAlert.success('PDF Generado', `Archivo guardado en: ${uri}`);
+        const nombreElegido =
+            nombreExport.trim() || `Informe_Financiero_${mesActualObj.mesAnio.toUpperCase()}`;
+
+        setExportandoArchivo(true);
+        try {
+            if (formatoExport === 'PDF') {
+                const html = construirHTMLInforme(exportIncluirAnexos);
+                const resultado = await exportarHtmlAPdf(html, nombreElegido, modo);
+
+                if (resultado.cancelado) {
+                    ResiAlert.toast(resultado.mensaje || 'Guardado cancelado', 'INFO');
+                    return;
                 }
-            } catch (error) {
-                ResiAlert.error('Error', 'No se pudo generar el documento PDF en el celular.');
+                if (!resultado.ok) {
+                    ResiAlert.warning('Atención', resultado.mensaje || 'No se pudo completar la exportación.');
+                    return;
+                }
+
+                setModalExportVisible(false);
+                if (Platform.OS === 'android' && modo === 'GUARDAR') {
+                    ResiAlert.success(
+                        'PDF Guardado',
+                        `El archivo "${resultado.nombreFinal}" se guardó en la carpeta que seleccionaste.`
+                    );
+                } else {
+                    ResiAlert.toast(resultado.mensaje || `PDF "${resultado.nombreFinal}" listo`, 'SUCCESS');
+                }
+            } else {
+                // Exportar IMAGEN JPG real
+                let uriImagen = '';
+                if (Platform.OS === 'web') {
+                    uriImagen = generarDataUrlJpgWeb();
+                } else {
+                    if (!reportImageRef.current) {
+                        ResiAlert.error('Vista No Lista', 'Espera un momento a que cargue la vista previa de la imagen.');
+                        return;
+                    }
+                    uriImagen = await captureRef(reportImageRef, {
+                        format: 'jpg',
+                        quality: 0.95,
+                        result: 'tmpfile',
+                    });
+                }
+
+                if (!uriImagen) {
+                    ResiAlert.error('Error', 'No se pudo renderizar la imagen del informe.');
+                    return;
+                }
+
+                const resultado = await exportarArchivoImagen(uriImagen, nombreElegido, 'jpg', modo);
+
+                if (resultado.cancelado) {
+                    ResiAlert.toast(resultado.mensaje || 'Guardado cancelado', 'INFO');
+                    return;
+                }
+                if (!resultado.ok) {
+                    ResiAlert.warning('Atención', resultado.mensaje || 'No se pudo guardar la imagen.');
+                    return;
+                }
+
+                setModalExportVisible(false);
+                if (Platform.OS === 'android' && modo === 'GUARDAR') {
+                    ResiAlert.success(
+                        'Imagen JPG Guardada',
+                        `La imagen "${resultado.nombreFinal}" se guardó en la carpeta que seleccionaste.`
+                    );
+                } else {
+                    ResiAlert.toast(resultado.mensaje || `Imagen "${resultado.nombreFinal}" lista`, 'SUCCESS');
+                }
             }
+        } catch (error) {
+            console.error('Error exportando informe:', error);
+            ResiAlert.error(
+                'Error al Exportar',
+                'No se pudo generar o guardar el archivo. Verifica los permisos e intenta nuevamente.'
+            );
+        } finally {
+            setExportandoArchivo(false);
         }
     };
 
     const bottomSafeModal = Platform.OS === 'android' ? Math.max(insets.bottom + 20, 44) : Math.max(insets.bottom, 20);
     const esPeriodoBorrador = mesActualObj?.estado === 'BORRADOR';
+    const nombreResidencialHeader = session?.torre || `Residencial #${idResidencial}`;
 
     return (
         <ScrollView style={[styles.container, { backgroundColor: colors.bg }]} contentContainerStyle={styles.content}>
@@ -997,7 +1316,7 @@ export default function FacturacionScreen() {
 
                                 <TouchableOpacity
                                     style={[styles.btnSecondarySoft, { backgroundColor: '#E8F5E9', borderColor: '#C8E6C9' }]}
-                                    onPress={() => void descargarIMGContabilidad()}
+                                    onPress={() => abrirModalExportacion('JPG')}
                                 >
                                     <Feather name="image" size={15} color="#2E7D32" />
                                     <Text style={[styles.btnSecondaryText, { color: '#2E7D32' }]}>IMG</Text>
@@ -1005,7 +1324,7 @@ export default function FacturacionScreen() {
 
                                 <TouchableOpacity
                                     style={[styles.btnSecondarySoft, { backgroundColor: colors.primarySoft, borderColor: colors.primarySoft }]}
-                                    onPress={() => void descargarPDFContabilidad()}
+                                    onPress={() => abrirModalExportacion('PDF')}
                                 >
                                     <Feather name="download" size={15} color={colors.primary} />
                                     <Text style={[styles.btnSecondaryText, { color: colors.primary }]}>PDF</Text>
@@ -1243,6 +1562,351 @@ export default function FacturacionScreen() {
                 </View>
             )}
 
+            {/* ========================================================================
+                MODAL EXPORTACIÓN PROFESIONAL (PDF O IMAGEN JPG REAL CON NOMBRE Y CARPETA)
+               ======================================================================== */}
+            {modalExportVisible && mesActualObj && (
+                <Modal
+                    visible={true}
+                    transparent
+                    statusBarTranslucent
+                    animationType="fade"
+                    onRequestClose={() => setModalExportVisible(false)}
+                >
+                    <View
+                        style={[
+                            styles.modalBackdrop,
+                            {
+                                backgroundColor: darkMode ? 'rgba(0,0,0,0.75)' : 'rgba(15, 23, 42, 0.6)',
+                                paddingBottom: bottomSafeModal,
+                            },
+                        ]}
+                    >
+                        <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border, maxWidth: 560 }]}>
+                            <View style={styles.modalHeaderRow}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                                    <View
+                                        style={[
+                                            styles.iconSoftBlue,
+                                            { backgroundColor: formatoExport === 'JPG' ? '#DCFCE7' : colors.primarySoft },
+                                        ]}
+                                    >
+                                        <Feather
+                                            name={formatoExport === 'JPG' ? 'image' : 'file-text'}
+                                            size={18}
+                                            color={formatoExport === 'JPG' ? '#15803D' : colors.primary}
+                                        />
+                                    </View>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={[styles.modalTitle, { color: colors.text }]}>
+                                            Exportar Informe ({mesActualObj.mesAnio.toUpperCase()})
+                                        </Text>
+                                        <Text style={[styles.modalSubtitle, { color: colors.subText }]}>
+                                            Elige formato, personaliza el nombre y guarda en tu carpeta favorita.
+                                        </Text>
+                                    </View>
+                                </View>
+                                <TouchableOpacity onPress={() => setModalExportVisible(false)}>
+                                    <Feather name="x" size={20} color={colors.subText} />
+                                </TouchableOpacity>
+                            </View>
+
+                            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flexShrink: 1 }}>
+                                {/* Selector de Formato */}
+                                <Text style={[styles.inputLabel, { color: colors.text }]}>1. Formato de exportación</Text>
+                                <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14 }}>
+                                    <TouchableOpacity
+                                        style={[
+                                            styles.exportFormatBtn,
+                                            { backgroundColor: colors.inputBg, borderColor: colors.border },
+                                            formatoExport === 'PDF' && { backgroundColor: '#1E293B', borderColor: '#1E293B' },
+                                        ]}
+                                        onPress={() => setFormatoExport('PDF')}
+                                    >
+                                        <Feather name="file-text" size={14} color={formatoExport === 'PDF' ? '#FFFFFF' : colors.subText} />
+                                        <Text style={[styles.exportFormatTxt, { color: formatoExport === 'PDF' ? '#FFFFFF' : colors.text }]}>
+                                            Documento PDF
+                                        </Text>
+                                    </TouchableOpacity>
+
+                                    <TouchableOpacity
+                                        style={[
+                                            styles.exportFormatBtn,
+                                            { backgroundColor: colors.inputBg, borderColor: colors.border },
+                                            formatoExport === 'JPG' && { backgroundColor: '#15803D', borderColor: '#15803D' },
+                                        ]}
+                                        onPress={() => setFormatoExport('JPG')}
+                                    >
+                                        <Feather name="image" size={14} color={formatoExport === 'JPG' ? '#FFFFFF' : colors.subText} />
+                                        <Text style={[styles.exportFormatTxt, { color: formatoExport === 'JPG' ? '#FFFFFF' : colors.text }]}>
+                                            Imagen JPG
+                                        </Text>
+                                    </TouchableOpacity>
+                                </View>
+
+                                {/* Nombre personalizado */}
+                                <Text style={[styles.inputLabel, { color: colors.text }]}>
+                                    2. Nombre del archivo {formatoExport}
+                                </Text>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+                                    <TextInput
+                                        style={[
+                                            styles.exportNameInput,
+                                            {
+                                                flex: 1,
+                                                backgroundColor: colors.inputBg,
+                                                borderColor: colors.border,
+                                                color: colors.text,
+                                            },
+                                        ]}
+                                        value={nombreExport}
+                                        onChangeText={setNombreExport}
+                                        placeholder="Ej: Informe_Financiero_Dic2026"
+                                        placeholderTextColor={colors.subText}
+                                        autoCapitalize="none"
+                                    />
+                                    <View style={[styles.extBadge, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                                        <Text style={{ fontSize: 12, fontWeight: '800', color: colors.subText }}>
+                                            {formatoExport === 'JPG' ? '.jpg' : '.pdf'}
+                                        </Text>
+                                    </View>
+                                </View>
+
+                                {/* Opciones según formato */}
+                                {formatoExport === 'PDF' ? (
+                                    <View style={[styles.exportSwitchRow, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                                        <View style={{ flex: 1, paddingRight: 10 }}>
+                                            <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text }}>
+                                                Incluir fotos de facturas anexas ({metricasMesActual.anexosValidos.length})
+                                            </Text>
+                                            <Text style={{ fontSize: 11, color: colors.subText, marginTop: 2 }}>
+                                                Adjunta los comprobantes de gastos al final del documento PDF.
+                                            </Text>
+                                        </View>
+                                        <Switch
+                                            value={exportIncluirAnexos}
+                                            onValueChange={setExportIncluirAnexos}
+                                            trackColor={{ false: '#CBD5E1', true: colors.primary }}
+                                            thumbColor="#FFFFFF"
+                                        />
+                                    </View>
+                                ) : (
+                                    <View style={{ marginBottom: 12 }}>
+                                        <Text style={[styles.inputLabel, { color: colors.text }]}>
+                                            Vista previa de la imagen JPG (desliza horizontalmente para revisar)
+                                        </Text>
+                                        <View style={[styles.jpgPreviewFrame, { borderColor: colors.border }]}>
+                                            <ScrollView horizontal showsHorizontalScrollIndicator>
+                                                {/* Vista exacta que se captura a JPG en alta resolución */}
+                                                <View
+                                                    ref={reportImageRef}
+                                                    collapsable={false}
+                                                    style={styles.captureSheet}
+                                                >
+                                                    <View style={styles.capHeader}>
+                                                        <View style={{ flex: 1 }}>
+                                                            <Text style={styles.capBrand}>
+                                                                RESIFLOW • CONTROL CONTABLE Y FACTURACIÓN
+                                                            </Text>
+                                                            <Text style={styles.capTitle}>
+                                                                Informe Financiero — {mesActualObj.mesAnio.toUpperCase()}
+                                                            </Text>
+                                                            <Text style={styles.capSub}>
+                                                                {nombreResidencialHeader} • {metricasMesActual.totalUnidades} Unidades
+                                                            </Text>
+                                                        </View>
+                                                        <View style={styles.capMetaBox}>
+                                                            <Text style={styles.capMetaLine}>Período: {mesActualObj.mesAnio.toUpperCase()}</Text>
+                                                            <Text style={styles.capMetaLine}>Estado: {mesActualObj.estado || 'PUBLICADO'}</Text>
+                                                            <Text style={styles.capMetaLine}>
+                                                                Cuota Base: {formatRD(mesActualObj.montoFinalRecibos || 0)}
+                                                            </Text>
+                                                        </View>
+                                                    </View>
+
+                                                    <View style={styles.capKpiRow}>
+                                                        <View style={[styles.capKpi, { borderTopColor: '#059669', backgroundColor: '#ECFDF5' }]}>
+                                                            <Text style={styles.capKpiLbl}>TOTAL RECIBIDO</Text>
+                                                            <Text style={[styles.capKpiVal, { color: '#065F46' }]}>
+                                                                {formatRD(metricasMesActual.totalRecibido)}
+                                                            </Text>
+                                                        </View>
+                                                        <View style={[styles.capKpi, { borderTopColor: '#4F46E5' }]}>
+                                                            <Text style={styles.capKpiLbl}>CUOTA BASE</Text>
+                                                            <Text style={styles.capKpiVal}>
+                                                                {formatRD(mesActualObj.montoFinalRecibos || 0)}
+                                                            </Text>
+                                                        </View>
+                                                        <View style={[styles.capKpi, { borderTopColor: '#0F766E' }]}>
+                                                            <Text style={styles.capKpiLbl}>AL DÍA</Text>
+                                                            <Text style={styles.capKpiVal}>
+                                                                {metricasMesActual.unidadesAlDia} / {metricasMesActual.totalUnidades}
+                                                            </Text>
+                                                        </View>
+                                                        <View style={[styles.capKpi, { borderTopColor: '#DC2626', backgroundColor: '#FEF2F2' }]}>
+                                                            <Text style={styles.capKpiLbl}>PENDIENTE</Text>
+                                                            <Text style={[styles.capKpiVal, { color: '#B91C1C' }]}>
+                                                                {formatRD(metricasMesActual.totalPendiente)}
+                                                            </Text>
+                                                        </View>
+                                                    </View>
+
+                                                    <View style={styles.capBanner}>
+                                                        <Text style={styles.capBannerTitle}>
+                                                            Desglose por Apartamento — {mesActualObj.mesAnio.toUpperCase()}
+                                                        </Text>
+                                                        <Text style={styles.capBannerRight}>
+                                                            {metricasMesActual.totalUnidades} Unidades
+                                                        </Text>
+                                                    </View>
+
+                                                    <View style={styles.capTableHead}>
+                                                        <Text style={[styles.capTh, { width: 58 }]}>APTO</Text>
+                                                        <Text style={[styles.capTh, { width: 138 }]}>PROPIETARIO</Text>
+                                                        <Text style={[styles.capTh, { width: 78, textAlign: 'center' }]}>ESTADO</Text>
+                                                        <Text style={[styles.capTh, { width: 92, textAlign: 'right' }]}>CUOTA</Text>
+                                                        <Text style={[styles.capTh, { flex: 1, paddingLeft: 8 }]}>DESCRIPCIÓN</Text>
+                                                        <Text style={[styles.capTh, { width: 92, textAlign: 'right' }]}>A PAGAR</Text>
+                                                        <Text style={[styles.capTh, { width: 100, textAlign: 'right' }]}>BALANCE</Text>
+                                                    </View>
+
+                                                    {mesActualObj.filas.map((f, idx) => {
+                                                        const esAlDia = f.balance >= 0;
+                                                        return (
+                                                            <View
+                                                                key={`cap_${f.apto}`}
+                                                                style={[styles.capRow, idx % 2 === 1 && { backgroundColor: '#F8FAFC' }]}
+                                                            >
+                                                                <Text style={[styles.capTdBold, { width: 58 }]}>{f.apto}</Text>
+                                                                <Text style={[styles.capTd, { width: 138 }]} numberOfLines={1}>
+                                                                    {f.propietario}
+                                                                </Text>
+                                                                <View style={{ width: 78, alignItems: 'center' }}>
+                                                                    <View
+                                                                        style={[
+                                                                            styles.capPill,
+                                                                            { backgroundColor: esAlDia ? '#DCFCE7' : '#FEE2E2' },
+                                                                        ]}
+                                                                    >
+                                                                        <Text
+                                                                            style={[
+                                                                                styles.capPillTxt,
+                                                                                { color: esAlDia ? '#166534' : '#991B1B' },
+                                                                            ]}
+                                                                        >
+                                                                            {esAlDia ? 'AL DÍA' : 'PEND.'}
+                                                                        </Text>
+                                                                    </View>
+                                                                </View>
+                                                                <Text style={[styles.capTdRight, { width: 92 }]}>
+                                                                    {formatRD(f.cuotaMensual)}{f.tieneCuotaPersonalizada ? '*' : ''}
+                                                                </Text>
+                                                                <Text style={[styles.capTd, { flex: 1, paddingLeft: 8, color: '#475569' }]}>
+                                                                    {f.descripcion || ''}
+                                                                </Text>
+                                                                <Text style={[styles.capTdRight, { width: 92 }]}>
+                                                                    {formatRD(f.montoPagar)}
+                                                                </Text>
+                                                                <Text
+                                                                    style={[
+                                                                        styles.capTdRightBold,
+                                                                        { width: 100, color: esAlDia ? '#059669' : '#DC2626' },
+                                                                    ]}
+                                                                >
+                                                                    {esAlDia ? '+' : ''}{formatRD(f.balance)}
+                                                                </Text>
+                                                            </View>
+                                                        );
+                                                    })}
+
+                                                    <Text style={styles.capFooter}>
+                                                        Documento generado automáticamente por ResiFlow • {nombreResidencialHeader}
+                                                    </Text>
+                                                </View>
+                                            </ScrollView>
+                                        </View>
+                                    </View>
+                                )}
+
+                                {/* Resumen en vivo */}
+                                <View style={[styles.exportSummaryBox, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}>
+                                    <Text style={{ fontSize: 10.5, fontWeight: '900', color: colors.primary }}>
+                                        RESUMEN DEL INFORME ({formatoExport})
+                                    </Text>
+                                    <Text style={{ fontSize: 13.5, fontWeight: '900', color: colors.text, marginTop: 3 }}>
+                                        {metricasMesActual.totalUnidades} unidades • {metricasMesActual.unidadesAlDia} al día
+                                    </Text>
+                                    <Text style={{ fontSize: 11.5, fontWeight: '800', color: colors.success, marginTop: 2 }}>
+                                        Recibido: {formatRD(metricasMesActual.totalRecibido)}  •  Pendiente: {formatRD(metricasMesActual.totalPendiente)}
+                                    </Text>
+                                </View>
+                            </ScrollView>
+
+                            {/* Botones fijos al pie */}
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+                                <TouchableOpacity
+                                    style={[styles.modalCancelBtn, { backgroundColor: colors.inputBg, minWidth: 90 }]}
+                                    onPress={() => setModalExportVisible(false)}
+                                >
+                                    <Text style={[styles.modalCancelBtnText, { color: colors.text }]}>Cancelar</Text>
+                                </TouchableOpacity>
+
+                                {Platform.OS === 'android' && (
+                                    <TouchableOpacity
+                                        style={[
+                                            styles.modalSaveBtn,
+                                            {
+                                                flex: 1,
+                                                minWidth: 115,
+                                                backgroundColor: colors.primary,
+                                                flexDirection: 'row',
+                                                gap: 6,
+                                            },
+                                            exportandoArchivo && { opacity: 0.6 },
+                                        ]}
+                                        disabled={exportandoArchivo}
+                                        onPress={() => void ejecutarExportacion('COMPARTIR')}
+                                    >
+                                        <Feather name="share-2" size={14} color="#FFFFFF" />
+                                        <Text style={styles.modalSaveBtnText}>Compartir</Text>
+                                    </TouchableOpacity>
+                                )}
+
+                                <TouchableOpacity
+                                    style={[
+                                        styles.modalSaveBtn,
+                                        {
+                                            flex: 1.4,
+                                            minWidth: 115,
+                                            backgroundColor: formatoExport === 'JPG' ? '#15803D' : '#1E293B',
+                                            flexDirection: 'row',
+                                            gap: 6,
+                                        },
+                                        exportandoArchivo && { opacity: 0.6 },
+                                    ]}
+                                    disabled={exportandoArchivo}
+                                    onPress={() => void ejecutarExportacion('GUARDAR')}
+                                >
+                                    {exportandoArchivo ? (
+                                        <ActivityIndicator size="small" color="#FFFFFF" />
+                                    ) : (
+                                        <Feather name="download" size={14} color="#FFFFFF" />
+                                    )}
+                                    <Text style={styles.modalSaveBtnText}>
+                                        {exportandoArchivo
+                                            ? 'Generando...'
+                                            : Platform.OS === 'android'
+                                                ? `Guardar ${formatoExport}`
+                                                : `Descargar ${formatoExport}`}
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
+                        </View>
+                    </View>
+                </Modal>
+            )}
+
+            {/* MODAL REGISTRAR / ACTUALIZAR / PUBLICAR BORRADOR */}
             <Modal
                 visible={modalVisible}
                 transparent
@@ -1504,10 +2168,10 @@ export default function FacturacionScreen() {
                             </View>
                         </ScrollView>
                     </View>
-                </View>
             </Modal>
-        </ScrollView>
-    );
+        </Modal>
+</ScrollView>
+);
 }
 
 const styles = StyleSheet.create({
@@ -1612,8 +2276,41 @@ const styles = StyleSheet.create({
     previewSquare: { flex: 1, aspectRatio: 1, borderWidth: 1, borderRadius: 8, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative' },
     deleteImageBtn: { position: 'absolute', top: 2, right: 2, width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center', zIndex: 10 },
     modalBottomButtonsRow: { flexDirection: 'row', gap: 10, marginTop: 4 },
-    modalSaveBtn: { flex: 1, height: 42, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
-    modalSaveBtnText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
-    modalCancelBtn: { flex: 1, height: 42, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
-    modalCancelBtnText: { fontSize: 12, fontWeight: '700' },
+    modalSaveBtn: { flex: 1, height: 42, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+    modalSaveBtnText: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' },
+    modalCancelBtn: { flex: 1, height: 42, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+    modalCancelBtnText: { fontSize: 12.5, fontWeight: '700' },
+
+    // Estilos del Modal de Exportación y Captura JPG
+    exportFormatBtn: { flex: 1, height: 42, borderRadius: 10, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+    exportFormatTxt: { fontSize: 12.5, fontWeight: '800' },
+    exportNameInput: { borderWidth: 1, borderRadius: 10, height: 42, paddingHorizontal: 12, fontSize: 13, paddingVertical: 0, includeFontPadding: false, outlineStyle: 'none' } as any,
+    extBadge: { height: 42, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, justifyContent: 'center' },
+    exportSwitchRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, borderWidth: 1, padding: 12, marginBottom: 14 },
+    exportSummaryBox: { borderRadius: 12, borderWidth: 1, padding: 12, marginBottom: 4 },
+    jpgPreviewFrame: { borderWidth: 1, borderRadius: 12, overflow: 'hidden', backgroundColor: '#FFFFFF' },
+    captureSheet: { width: 740, backgroundColor: '#FFFFFF', padding: 20 },
+    capHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', borderBottomWidth: 3, borderBottomColor: '#1E1B4B', paddingBottom: 12, marginBottom: 14, gap: 12 },
+    capBrand: { fontSize: 9.5, fontWeight: '800', color: '#4F46E5', letterSpacing: 0.8 },
+    capTitle: { fontSize: 18, fontWeight: '900', color: '#0F172A', marginTop: 3 },
+    capSub: { fontSize: 11, color: '#475569', marginTop: 2 },
+    capMetaBox: { backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7, minWidth: 185 },
+    capMetaLine: { fontSize: 10, fontWeight: '700', color: '#334155', marginBottom: 2 },
+    capKpiRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
+    capKpi: { flex: 1, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', borderTopWidth: 3, borderRadius: 8, padding: 9 },
+    capKpiLbl: { fontSize: 8.5, fontWeight: '800', color: '#64748B' },
+    capKpiVal: { fontSize: 13, fontWeight: '900', color: '#0F172A', marginTop: 3 },
+    capBanner: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#1E1B4B', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 8 },
+    capBannerTitle: { color: '#FFFFFF', fontSize: 12.5, fontWeight: '800' },
+    capBannerRight: { color: '#6EE7B7', fontSize: 12, fontWeight: '900' },
+    capTableHead: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#F1F5F9', borderBottomWidth: 2, borderBottomColor: '#CBD5E1', paddingVertical: 7, paddingHorizontal: 6 },
+    capTh: { fontSize: 9.5, fontWeight: '800', color: '#334155' },
+    capRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#E2E8F0', paddingVertical: 7, paddingHorizontal: 6 },
+    capTd: { fontSize: 10.5, color: '#0F172A' },
+    capTdBold: { fontSize: 10.5, fontWeight: '800', color: '#0F172A' },
+    capTdRight: { fontSize: 10.5, fontWeight: '600', color: '#334155', textAlign: 'right' },
+    capTdRightBold: { fontSize: 10.5, fontWeight: '800', textAlign: 'right' },
+    capPill: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 5 },
+    capPillTxt: { fontSize: 8.5, fontWeight: '800' },
+    capFooter: { marginTop: 14, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#E2E8F0', textAlign: 'center', fontSize: 9.5, color: '#64748B' },
 });

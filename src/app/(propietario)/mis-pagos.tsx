@@ -10,14 +10,15 @@ import {
     Image,
     ActivityIndicator,
     Modal,
+    Switch,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { SessionStore, ResiAlert, UserSession } from '../(auth)/login';
 import { useAppTheme } from '../../hooks/useAppTheme';
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
+import { exportarHtmlAPdf, ModoExportacionPdf, sanitizarNombrePdf } from '../../utils/pdfSaver';
 
 const MEDIA_BASE = 'https://www.jrtechnology.duckdns.org';
 const API_BASE = `${MEDIA_BASE}/systemmanager/api`;
@@ -55,8 +56,20 @@ const resolverTipoCuenta = (v: any): 'MANTENIMIENTO' | 'GAS' | 'EXTRAORDINARIO' 
     return 'MANTENIMIENTO';
 };
 
+const escapeHtml = (valor: any): string =>
+    String(valor ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+
+const formatMoneda = (num: number, moneda = 'RD$'): string =>
+    `${moneda} ${Number(num || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 export default function MisPagosScreen() {
     const router = useRouter();
+    const insets = useSafeAreaInsets();
     const [session, setSession] = useState<UserSession | null>(() => SessionStore.getSession());
     const idResidencial = session?.idResidencial || 1;
     const esInquilino = session?.rol === 'INQUILINO';
@@ -102,6 +115,12 @@ export default function MisPagosScreen() {
     const [modalRechazoAlq, setModalRechazoAlq] = useState<any | null>(null);
     const [motivoRechazoAlq, setMotivoRechazoAlq] = useState('');
     const [procesandoAlq, setProcesandoAlq] = useState(false);
+
+    // Modal Exportar PDF con nombre personalizado y guardado en carpeta
+    const [modalPdfVisible, setModalPdfVisible] = useState(false);
+    const [pdfNombreArchivo, setPdfNombreArchivo] = useState('');
+    const [pdfIncluirFotos, setPdfIncluirFotos] = useState(true);
+    const [generandoPdf, setGenerandoPdf] = useState(false);
 
     useEffect(() => {
         const currentSession = SessionStore.getSession();
@@ -511,106 +530,465 @@ export default function MisPagosScreen() {
         .reduce((acc, v) => acc + (parseFloat(v.monto) || 0), 0);
     const totalAprobadoGas = Math.max(gasPagadoTablaBD, sumaPagosGasAprobados);
 
-    const descargarPDF = async () => {
-        const esAlq = vistaActiva === 'ALQUILER';
-        const lista = esAlq ? alquileresFiltrados : filtrados;
+    const listaExportActual = vistaActiva === 'ALQUILER' ? alquileresFiltrados : filtrados;
+    const totalExportActual = listaExportActual.reduce((acc, x) => acc + (parseFloat(x.monto) || 0), 0);
+    const conFotoExportActual = listaExportActual.filter((x) => Boolean(resolverUrlImagen(x.comprobanteUrl ?? x.comprobanteImg))).length;
 
-        if (lista.length === 0) {
+    const abrirModalExportarPdf = () => {
+        if (listaExportActual.length === 0) {
             ResiAlert.warning('Sin Recibos para Exportar', 'No tienes pagos registrados en el filtro actual.');
             return;
         }
+        const hoy = new Date().toISOString().split('T')[0];
+        const prefijo = vistaActiva === 'ALQUILER' ? 'Alquiler' : 'Mis_Pagos';
+        setPdfNombreArchivo(sanitizarNombrePdf(`${prefijo}_Apto_${miAptoReal}_${hoy}`));
+        setPdfIncluirFotos(true);
+        setModalPdfVisible(true);
+    };
 
-        const tarjetasHTML = lista
-            .map((v) => {
-                const uriImg = resolverUrlImagen(v.comprobanteUrl ?? v.comprobanteImg);
-                const tipoLabel = esAlq
-                    ? `ALQUILER • ${v.periodo || ''}`
-                    : v.tipoCuentaNorm === 'EXTRAORDINARIO'
-                        ? 'SERVICIO / REPARACIÓN'
-                        : v.tipoCuentaNorm === 'GAS'
-                            ? 'GAS GLP'
-                            : 'MANTENIMIENTO';
+    // PDF con el mismo diseño corporativo limpio que finanzas.tsx
+    const construirHtmlPdfMisPagos = (): string => {
+        const esAlq = vistaActiva === 'ALQUILER';
+        const lista = listaExportActual;
+        const nombreRes = session?.torre || `Residencial #${idResidencial}`;
+        const fechaHoy = new Date().toLocaleString('es-DO', {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+        });
+        const tituloArchivo = sanitizarNombrePdf(pdfNombreArchivo, esAlq ? 'Alquiler_ResiFlow' : 'Mis_Pagos_ResiFlow');
+        const accentColor = esAlq ? '#92400E' : '#1E1B4B';
+        const brandColor = esAlq ? '#B45309' : '#4F46E5';
+
+        const filtroAplicado = esAlq
+            ? filtroAlquiler === 'TODOS'
+                ? 'Todos los estados'
+                : filtroAlquiler.replace('_', ' ')
+            : filtro === 'TODOS'
+                ? 'Todas las cuentas'
+                : filtro === 'EXTRAORDINARIO'
+                    ? 'Servicios / Reparaciones'
+                    : filtro === 'GAS'
+                        ? 'Gas GLP'
+                        : 'Mantenimiento';
+
+        const filasTablaHtml = lista
+            .map((v, idx) => {
                 const moneda = esAlq ? v.moneda || monedaAlquiler : 'RD$';
-                const extraPersona = esAlq && v.nombreInquilino ? `<div style="font-size:11px; margin-top:4px;">Inquilino: ${v.nombreInquilino}</div>` : '';
+                const tipoNorm = v.tipoCuentaNorm || resolverTipoCuenta(v);
+                const tipoLabel = esAlq
+                    ? `ALQUILER • ${v.periodo || 'Mensual'}`
+                    : tipoNorm === 'EXTRAORDINARIO'
+                        ? 'Servicio / Rep.'
+                        : tipoNorm === 'GAS'
+                            ? 'Gas GLP'
+                            : 'Mantenimiento';
+                const pillClass = esAlq
+                    ? 'pill-alq'
+                    : tipoNorm === 'EXTRAORDINARIO'
+                        ? 'pill-extra'
+                        : tipoNorm === 'GAS'
+                            ? 'pill-gas'
+                            : 'pill-mant';
+                const estadoUp = String(v.estado || '').toUpperCase();
+                const estClass = estadoUp === 'APROBADO' ? 'st-ok' : estadoUp === 'RECHAZADO' ? 'st-err' : 'st-warn';
+
                 return `
-                <div class="voucher-item">
-                  <div class="v-header">
-                    <b>Recibo #${v.id} [${tipoLabel}] | Fecha: ${v.fechaPago?.split('T')[0] || 'Reciente'} | ${moneda} ${Number(v.monto).toFixed(2)}</b><br/>
-                    <span style="color: ${v.estado === 'APROBADO' ? '#16A34A' : '#DC2626'}; font-weight: bold;">
-                        Estado: ${String(v.estado || '').replace('_', ' ')}
-                    </span>
-                  </div>
-                  <div class="bhd-card" style="background: ${esAlq ? '#F59E0B' : '#4ADE80'};">
-                    <div class="black-tag">${v.concepto || 'Pago de Unidad'}</div>
-                    <div class="bhd-inner">
-                      <div style="font-size:18px; font-weight:bold;">${moneda} ${Number(v.monto).toFixed(2)}</div>
-                      <div style="font-size:11px; margin-top:6px;">Método: ${v.metodoPago}</div>
-                      ${extraPersona}
-                      ${uriImg ? `<img src="${uriImg}" style="max-width:100%; max-height:180px; margin-top:8px; border-radius:6px;" />` : ''}
-                    </div>
-                  </div>
-                </div>`;
+                    <tr ${idx % 2 !== 0 ? 'class="zebra"' : ''}>
+                        <td>#${escapeHtml(v.id)}</td>
+                        <td>${escapeHtml(String(v.fechaPago || '').split('T')[0] || 'Reciente')}</td>
+                        <td><span class="pill ${pillClass}">${escapeHtml(tipoLabel)}</span></td>
+                        <td>
+                            ${escapeHtml(v.concepto || 'Pago de Unidad')}
+                            ${esAlq && v.nombreInquilino ? `<br/><span class="muted-xs">Inquilino: ${escapeHtml(v.nombreInquilino)}</span>` : ''}
+                            ${esAlq && v.notaPropietario ? `<br/><span class="muted-xs">Nota: ${escapeHtml(v.notaPropietario)}</span>` : ''}
+                        </td>
+                        <td>${escapeHtml(v.metodoPago || 'TRANSFERENCIA')}</td>
+                        <td><span class="st ${estClass}">${escapeHtml(estadoUp.replace('_', ' '))}</span></td>
+                        <td class="num">${escapeHtml(formatMoneda(v.monto, moneda))}</td>
+                    </tr>`;
             })
             .join('');
 
-        const tituloDoc = esAlq
-            ? `Historial Privado de Alquiler (Apto ${miAptoReal})`
-            : `Historial de Pagos del Residencial (Apto ${miAptoReal} - ${session?.nombre || 'Residente'})`;
+        const tarjetasVouchersHtml = pdfIncluirFotos
+            ? lista
+                .map((v) => {
+                    const uriImg = resolverUrlImagen(v.comprobanteUrl ?? v.comprobanteImg);
+                    const moneda = esAlq ? v.moneda || monedaAlquiler : 'RD$';
+                    const tipoNorm = v.tipoCuentaNorm || resolverTipoCuenta(v);
+                    const tipoLabel = esAlq
+                        ? `Alquiler • ${v.periodo || ''}`
+                        : tipoNorm === 'EXTRAORDINARIO'
+                            ? 'Servicio / Reparación'
+                            : tipoNorm === 'GAS'
+                                ? 'Gas GLP'
+                                : 'Mantenimiento';
+                    const pillClass = esAlq
+                        ? 'pill-alq'
+                        : tipoNorm === 'EXTRAORDINARIO'
+                            ? 'pill-extra'
+                            : tipoNorm === 'GAS'
+                                ? 'pill-gas'
+                                : 'pill-mant';
+                    const fechaStr = String(v.fechaPago || '').split('T')[0] || 'Reciente';
 
-        const resumenLinea = esAlq
-            ? `<b>Total Alquiler Aprobado:</b> ${monedaAlquiler} ${totalAlquilerAprobado.toFixed(2)} &nbsp;|&nbsp; <b>Propietario:</b> ${nombrePropietarioAlq || session?.nombre || ''} &nbsp;|&nbsp; <b>Documento privado entre Propietario e Inquilino</b>`
+                    return `
+                        <div class="voucher-card">
+                            <div class="voucher-card-head">
+                                <div>
+                                    <div class="vc-title">
+                                        <span class="pill ${pillClass}">${escapeHtml(tipoLabel)}</span>
+                                        <span style="margin-left:6px;">Comprobante #${escapeHtml(v.id)}</span>
+                                    </div>
+                                    <div class="vc-meta">
+                                        Apto ${escapeHtml(miAptoReal)} • Fecha: ${escapeHtml(fechaStr)} • Método: ${escapeHtml(v.metodoPago || '')} • Estado: ${escapeHtml(String(v.estado || '').replace('_', ' '))}
+                                    </div>
+                                </div>
+                                <div class="vc-total-val">${escapeHtml(formatMoneda(v.monto, moneda))}</div>
+                            </div>
+                            <div class="split-line">
+                                <div>${escapeHtml(v.concepto || 'Pago registrado')}</div>
+                                ${esAlq && v.nombreInquilino ? `<div class="muted-xs">${escapeHtml(v.nombreInquilino)}</div>` : ''}
+                            </div>
+                            ${uriImg
+                        ? `<div class="img-box"><img src="${escapeHtml(uriImg)}" alt="Comprobante #${escapeHtml(v.id)}" /></div>`
+                        : `<div class="no-img-box">Pago registrado en ${escapeHtml(v.metodoPago || 'efectivo')} sin imagen de voucher adjunta.</div>`}
+                        </div>`;
+                })
+                .join('')
+            : '';
+
+        const kpiCardsHtml = esAlq
+            ? `
+                <div class="kpi total">
+                    <div class="kpi-lbl">Total Alquiler Aprobado</div>
+                    <div class="kpi-val">${escapeHtml(formatMoneda(totalAlquilerAprobado, monedaAlquiler))}</div>
+                </div>
+                <div class="kpi">
+                    <div class="kpi-lbl">Total en Este Reporte (${lista.length})</div>
+                    <div class="kpi-val">${escapeHtml(formatMoneda(totalExportActual, monedaAlquiler))}</div>
+                </div>
+                <div class="kpi gas">
+                    <div class="kpi-lbl">Por Validar</div>
+                    <div class="kpi-val">${alquileresPendientesCount} recibo(s)</div>
+                </div>
+                <div class="kpi extra">
+                    <div class="kpi-lbl">Con Comprobante</div>
+                    <div class="kpi-val">${conFotoExportActual} foto(s)</div>
+                </div>`
             : esInquilino && !inquilinoPuedeMant
-                ? `<b>Servicios / Rep. Pagados:</b> RD$ ${totalAprobadoServicios.toFixed(2)} &nbsp;|&nbsp; <b>Gas GLP Pagado:</b> RD$ ${totalAprobadoGas.toFixed(2)}`
-                : `<b>Mantenimiento Aprobado:</b> RD$ ${totalAprobadoMant.toFixed(2)} &nbsp;|&nbsp; <b>Servicios / Rep.:</b> RD$ ${totalAprobadoServicios.toFixed(2)} &nbsp;|&nbsp; <b>Gas GLP:</b> RD$ ${totalAprobadoGas.toFixed(2)}`;
+                ? `
+                <div class="kpi total">
+                    <div class="kpi-lbl">Total en Este Reporte (${lista.length})</div>
+                    <div class="kpi-val">${escapeHtml(formatMoneda(totalExportActual))}</div>
+                </div>
+                <div class="kpi extra">
+                    <div class="kpi-lbl">Servicios / Rep. Aprobados</div>
+                    <div class="kpi-val">${escapeHtml(formatMoneda(totalAprobadoServicios))}</div>
+                </div>
+                <div class="kpi gas">
+                    <div class="kpi-lbl">Gas GLP Pagado</div>
+                    <div class="kpi-val">${escapeHtml(formatMoneda(totalAprobadoGas))}</div>
+                </div>`
+                : `
+                <div class="kpi total">
+                    <div class="kpi-lbl">Total en Este Reporte (${lista.length})</div>
+                    <div class="kpi-val">${escapeHtml(formatMoneda(totalExportActual))}</div>
+                </div>
+                <div class="kpi">
+                    <div class="kpi-lbl">Mantenimiento Aprobado</div>
+                    <div class="kpi-val">${escapeHtml(formatMoneda(totalAprobadoMant))}</div>
+                </div>
+                <div class="kpi extra">
+                    <div class="kpi-lbl">Servicios / Reparaciones</div>
+                    <div class="kpi-val">${escapeHtml(formatMoneda(totalAprobadoServicios))}</div>
+                </div>
+                <div class="kpi gas">
+                    <div class="kpi-lbl">Gas GLP Pagado</div>
+                    <div class="kpi-val">${escapeHtml(formatMoneda(totalAprobadoGas))}</div>
+                </div>`;
 
-        const construirHTML = (incluirScriptPrint: boolean) => `
-          <html>
-            <head>
-              <meta charset="utf-8" />
-              <title>${tituloDoc}</title>
-              <style>
-                body { font-family: Arial, sans-serif; padding: 24px; color: #0F172A; }
-                .grid { display: flex; flex-wrap: wrap; gap: 16px; }
-                .voucher-item { width: 46%; border: 1px solid #ccc; padding: 10px; border-radius: 8px; page-break-inside: avoid; }
-                .bhd-card { padding: 10px; border-radius: 8px; margin-top: 6px; }
-                .black-tag { background: #1E293B; color: #fff; padding: 6px; text-align: center; font-weight: bold; border-radius: 4px; }
-                .bhd-inner { background: #fff; padding: 10px; margin-top: 6px; text-align: center; border-radius: 6px; }
-              </style>
-            </head>
-            <body>
-              <h2>${tituloDoc}</h2>
-              <p>${resumenLinea}</p>
-              <div class="grid">${tarjetasHTML}</div>
-              ${incluirScriptPrint ? '<script>window.onload = function() { window.print(); };</script>' : ''}
-            </body>
-          </html>
-        `;
+        return `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<title>${escapeHtml(tituloArchivo)}</title>
+<style>
+    * { box-sizing: border-box; }
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        color: #0F172A;
+        background: #FFFFFF;
+        margin: 0;
+        padding: 24px;
+        font-size: 12px;
+        line-height: 1.45;
+    }
+    .doc-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        border-bottom: 3px solid ${accentColor};
+        padding-bottom: 14px;
+        margin-bottom: 18px;
+        gap: 16px;
+    }
+    .doc-brand { font-size: 11px; font-weight: 800; letter-spacing: 1px; color: ${brandColor}; text-transform: uppercase; }
+    .doc-title { font-size: 21px; font-weight: 900; margin: 4px 0 4px 0; color: #0F172A; }
+    .doc-sub { font-size: 12px; color: #475569; margin: 0; }
+    .doc-meta-box {
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-radius: 10px;
+        padding: 10px 14px;
+        min-width: 230px;
+        font-size: 11px;
+    }
+    .doc-meta-box div { margin-bottom: 3px; }
+    .kpi-grid {
+        display: flex;
+        gap: 10px;
+        margin-bottom: 20px;
+        flex-wrap: wrap;
+    }
+    .kpi {
+        flex: 1;
+        min-width: 130px;
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-top: 3px solid #4F46E5;
+        border-radius: 10px;
+        padding: 10px 12px;
+    }
+    .kpi.extra { border-top-color: #0F766E; }
+    .kpi.gas { border-top-color: #D97706; }
+    .kpi.total { border-top-color: #059669; background: #ECFDF5; }
+    .kpi-lbl { font-size: 10px; font-weight: 800; color: #64748B; text-transform: uppercase; }
+    .kpi-val { font-size: 15px; font-weight: 900; color: #0F172A; margin-top: 3px; }
+    .owner-banner {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        background: ${accentColor};
+        color: #FFFFFF;
+        padding: 12px 16px;
+        border-radius: 10px;
+        margin-bottom: 10px;
+        break-after: avoid;
+        page-break-after: avoid;
+    }
+    .owner-banner h2 { margin: 0; font-size: 15px; font-weight: 800; }
+    .owner-banner p { margin: 3px 0 0 0; font-size: 11px; color: #E2E8F0; }
+    .owner-total { font-size: 16px; font-weight: 900; color: #6EE7B7; white-space: nowrap; }
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-bottom: 16px;
+        font-size: 11px;
+    }
+    th {
+        background: #F1F5F9;
+        color: #334155;
+        text-align: left;
+        padding: 7px 8px;
+        font-weight: 800;
+        border-bottom: 2px solid #CBD5E1;
+    }
+    td {
+        padding: 7px 8px;
+        border-bottom: 1px solid #E2E8F0;
+        vertical-align: top;
+    }
+    tr.zebra td { background: #F8FAFC; }
+    td.num { text-align: right; font-weight: 800; white-space: nowrap; color: #065F46; }
+    .pill {
+        display: inline-block;
+        padding: 2px 7px;
+        border-radius: 6px;
+        font-size: 9.5px;
+        font-weight: 800;
+        text-transform: uppercase;
+    }
+    .pill-mant { background: #E0E7FF; color: #3730A3; }
+    .pill-extra { background: #CCFBF1; color: #115E59; }
+    .pill-gas { background: #FEF3C7; color: #92400E; }
+    .pill-alq { background: #FEF3C7; color: #92400E; }
+    .st { font-size: 9.5px; font-weight: 800; }
+    .st-ok { color: #059669; }
+    .st-warn { color: #D97706; }
+    .st-err { color: #DC2626; }
+    .muted-xs { font-size: 10px; color: #64748B; }
+    .voucher-card {
+        border: 1px solid #CBD5E1;
+        border-radius: 12px;
+        padding: 12px 14px;
+        margin-bottom: 14px;
+        background: #FFFFFF;
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }
+    .voucher-card-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        border-bottom: 1px solid #E2E8F0;
+        padding-bottom: 8px;
+        margin-bottom: 8px;
+        gap: 10px;
+    }
+    .vc-title { font-size: 13px; font-weight: 800; color: #0F172A; }
+    .vc-meta { font-size: 10.5px; color: #64748B; margin-top: 3px; }
+    .vc-total-val { font-size: 14px; font-weight: 900; color: #059669; white-space: nowrap; }
+    .split-line {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        padding: 6px 9px;
+        background: #F8FAFC;
+        border-radius: 6px;
+        margin-bottom: 8px;
+        font-size: 11px;
+        font-weight: 600;
+    }
+    .img-box {
+        text-align: center;
+        background: #F8FAFC;
+        border: 1px dashed #CBD5E1;
+        border-radius: 8px;
+        padding: 8px;
+    }
+    .img-box img {
+        max-width: 100%;
+        max-height: 360px;
+        object-fit: contain;
+        border-radius: 6px;
+    }
+    .no-img-box {
+        background: #F8FAFC;
+        border: 1px dashed #CBD5E1;
+        border-radius: 8px;
+        padding: 8px 10px;
+        color: #64748B;
+        font-style: italic;
+        font-size: 11px;
+    }
+    .footer-note {
+        margin-top: 22px;
+        padding-top: 10px;
+        border-top: 1px solid #E2E8F0;
+        text-align: center;
+        color: #64748B;
+        font-size: 10.5px;
+    }
+    @media print {
+        body { padding: 10px; }
+        @page { margin: 12mm; }
+    }
+</style>
+</head>
+<body>
+    <header class="doc-header">
+        <div>
+            <div class="doc-brand">
+                ${esAlq ? 'ResiFlow • Respaldo Privado de Alquiler' : 'ResiFlow • Estado de Cuenta y Respaldo'}
+            </div>
+            <h1 class="doc-title">
+                ${esAlq ? `Historial Privado de Alquiler — Apto ${escapeHtml(miAptoReal)}` : `Historial de Pagos — Apto ${escapeHtml(miAptoReal)}`}
+            </h1>
+            <p class="doc-sub">${escapeHtml(nombreRes)} • Emitido el ${escapeHtml(fechaHoy)}</p>
+        </div>
+        <div class="doc-meta-box">
+            <div><strong>Unidad:</strong> Apto ${escapeHtml(miAptoReal)}</div>
+            <div><strong>${esAlq ? 'Propietario' : 'Residente'}:</strong> ${escapeHtml(esAlq ? (nombrePropietarioAlq || session?.nombre || '') : (session?.nombre || 'Residente'))}</div>
+            <div><strong>Filtro:</strong> ${escapeHtml(filtroAplicado)}</div>
+            <div><strong>Registros:</strong> ${lista.length} comprobante(s)</div>
+        </div>
+    </header>
 
-        if (Platform.OS === 'web' && typeof window !== 'undefined') {
-            const Win = window.open('', '_blank');
-            if (Win) {
-                Win.document.write(construirHTML(true));
-                Win.document.close();
+    <section class="kpi-grid">${kpiCardsHtml}</section>
+
+    <section>
+        <div class="owner-banner">
+            <div>
+                <h2>Detalle de Comprobantes (Apto ${escapeHtml(miAptoReal)})</h2>
+                <p>${esAlq ? 'Documento 100% privado entre Propietario e Inquilino (no visible para administración)' : 'Pagos reportados y certificados en el residencial'}</p>
+            </div>
+            <div class="owner-total">${escapeHtml(formatMoneda(totalExportActual, esAlq ? monedaAlquiler : 'RD$'))}</div>
+        </div>
+
+        <table>
+            <thead>
+                <tr>
+                    <th style="width:52px;">ID</th>
+                    <th style="width:86px;">Fecha</th>
+                    <th style="width:128px;">${esAlq ? 'Período' : 'Cuenta'}</th>
+                    <th>Concepto</th>
+                    <th style="width:94px;">Método</th>
+                    <th style="width:96px;">Estado</th>
+                    <th style="width:108px;text-align:right;">Monto</th>
+                </tr>
+            </thead>
+            <tbody>${filasTablaHtml}</tbody>
+        </table>
+
+        ${tarjetasVouchersHtml}
+    </section>
+
+    <footer class="footer-note">
+        Documento generado automáticamente por ResiFlow • ${lista.length} recibo(s) y ${conFotoExportActual} comprobante(s) con imagen.
+    </footer>
+</body>
+</html>`;
+    };
+
+    const ejecutarExportacionPdf = async (modo: ModoExportacionPdf = 'GUARDAR') => {
+        if (listaExportActual.length === 0) {
+            ResiAlert.warning('Sin Recibos', 'No tienes pagos registrados en el filtro actual.');
+            return;
+        }
+        const hoy = new Date().toISOString().split('T')[0];
+        const fallbackNombre = `${vistaActiva === 'ALQUILER' ? 'Alquiler' : 'Mis_Pagos'}_Apto_${miAptoReal}_${hoy}`;
+        const nombreElegido = pdfNombreArchivo.trim() || fallbackNombre;
+
+        setGenerandoPdf(true);
+        try {
+            const html = construirHtmlPdfMisPagos();
+            const resultado = await exportarHtmlAPdf(html, nombreElegido, modo);
+
+            if (resultado.cancelado) {
+                ResiAlert.toast(resultado.mensaje || 'Guardado cancelado', 'INFO');
+                return;
             }
-        } else {
-            try {
-                const { uri } = await Print.printToFileAsync({ html: construirHTML(false) });
-                if (await Sharing.isAvailableAsync()) {
-                    await Sharing.shareAsync(uri, {
-                        mimeType: 'application/pdf',
-                        dialogTitle: tituloDoc,
-                    });
-                } else {
-                    ResiAlert.success('PDF Generado', `Guardado en: ${uri}`);
-                }
-            } catch (err) {
-                console.error('Error exportando PDF:', err);
-                ResiAlert.error('Error', 'No se pudo generar el PDF de tus recibos en el celular.');
+            if (!resultado.ok) {
+                ResiAlert.warning('Atención', resultado.mensaje || 'No se pudo completar la exportación.');
+                return;
             }
+
+            setModalPdfVisible(false);
+            if (Platform.OS === 'android' && modo === 'GUARDAR') {
+                ResiAlert.success(
+                    'PDF Guardado',
+                    `El archivo "${resultado.nombreFinal}" se guardó en la carpeta que seleccionaste.`
+                );
+            } else {
+                ResiAlert.toast(resultado.mensaje || `PDF "${resultado.nombreFinal}" listo`, 'SUCCESS');
+            }
+        } catch (err) {
+            console.error('Error exportando PDF:', err);
+            ResiAlert.error(
+                'Error al Exportar PDF',
+                'No se pudo guardar el PDF de tus recibos. Verifica permisos de carpeta e intenta nuevamente.'
+            );
+        } finally {
+            setGenerandoPdf(false);
         }
     };
 
     const uriVisor = resolverUrlImagen(voucherEnVisor?.comprobanteUrl ?? voucherEnVisor?.comprobanteImg);
+    const bottomSafeModal = Platform.OS === 'android' ? Math.max(insets.bottom + 20, 44) : Math.max(insets.bottom, 20);
 
     const opcionesFiltroResidencial =
         esInquilino && !inquilinoPuedeMant
@@ -707,11 +1085,11 @@ export default function MisPagosScreen() {
                 </View>
                 <TouchableOpacity
                     style={[styles.pdfBtn, { backgroundColor: vistaActiva === 'ALQUILER' ? '#B45309' : colors.primary }]}
-                    onPress={() => void descargarPDF()}
+                    onPress={abrirModalExportarPdf}
                 >
                     <Feather name="download" size={18} color="#FFFFFF" />
                     <Text style={styles.pdfBtnText}>
-                        Descargar PDF ({vistaActiva === 'ALQUILER' ? alquileresFiltrados.length : filtrados.length})
+                        Descargar PDF ({listaExportActual.length})
                     </Text>
                 </TouchableOpacity>
             </View>
@@ -1152,6 +1530,173 @@ export default function MisPagosScreen() {
                 </View>
             )}
 
+            {/* MODAL EXPORTADOR PDF (IGUAL A FINANZAS: NOMBRE PERSONALIZADO + CARPETA ANDROID) */}
+            {modalPdfVisible && (
+                <Modal
+                    visible={true}
+                    transparent
+                    statusBarTranslucent
+                    animationType="fade"
+                    onRequestClose={() => setModalPdfVisible(false)}
+                >
+                    <View
+                        style={[
+                            styles.modalBackdrop,
+                            {
+                                backgroundColor: darkMode ? 'rgba(0,0,0,0.8)' : 'rgba(15, 23, 42, 0.6)',
+                                paddingBottom: bottomSafeModal,
+                            },
+                        ]}
+                    >
+                        <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border, borderWidth: 1, maxWidth: 500 }]}>
+                            <View style={styles.modalHeader}>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={[styles.modalTitle, { color: colors.text }]}>
+                                        {vistaActiva === 'ALQUILER'
+                                            ? 'Exportar Recibos de Alquiler (PDF)'
+                                            : 'Exportar Mis Pagos (PDF)'}
+                                    </Text>
+                                    <Text style={[styles.modalSub, { color: colors.subText }]}>
+                                        Personaliza el nombre del archivo y elige si deseas guardarlo en tu carpeta o compartirlo.
+                                    </Text>
+                                </View>
+                                <TouchableOpacity onPress={() => setModalPdfVisible(false)}>
+                                    <Feather name="x" size={20} color={colors.subText} />
+                                </TouchableOpacity>
+                            </View>
+
+                            <Text style={[styles.label, { color: colors.text }]}>Nombre del archivo PDF</Text>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+                                <TextInput
+                                    style={[
+                                        styles.input,
+                                        {
+                                            flex: 1,
+                                            marginBottom: 0,
+                                            backgroundColor: colors.inputBg,
+                                            borderColor: colors.border,
+                                            color: colors.text,
+                                        },
+                                    ]}
+                                    value={pdfNombreArchivo}
+                                    onChangeText={setPdfNombreArchivo}
+                                    placeholder={`Ej: Mis_Pagos_Apto_${miAptoReal}`}
+                                    placeholderTextColor={colors.subText}
+                                    autoCapitalize="none"
+                                />
+                                <View
+                                    style={{
+                                        height: 42,
+                                        paddingHorizontal: 12,
+                                        borderRadius: 10,
+                                        backgroundColor: colors.inputBg,
+                                        borderWidth: 1,
+                                        borderColor: colors.border,
+                                        justifyContent: 'center',
+                                    }}
+                                >
+                                    <Text style={{ fontSize: 13, fontWeight: '800', color: colors.subText }}>.pdf</Text>
+                                </View>
+                            </View>
+
+                            <View style={[styles.pdfSwitchBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                                <View style={{ flex: 1, paddingRight: 10 }}>
+                                    <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text }}>
+                                        Incluir fotos de comprobantes ({conFotoExportActual})
+                                    </Text>
+                                    <Text style={{ fontSize: 11, color: colors.subText, marginTop: 2 }}>
+                                        Desactívalo si solo deseas la tabla resumen compacta.
+                                    </Text>
+                                </View>
+                                <Switch
+                                    value={pdfIncluirFotos}
+                                    onValueChange={setPdfIncluirFotos}
+                                    trackColor={{ false: '#CBD5E1', true: colors.primary }}
+                                    thumbColor="#FFFFFF"
+                                />
+                            </View>
+
+                            <View
+                                style={[
+                                    styles.pdfPreviewBox,
+                                    {
+                                        backgroundColor: vistaActiva === 'ALQUILER' ? '#FEF3C7' : colors.primarySoft,
+                                        borderColor: vistaActiva === 'ALQUILER' ? '#B45309' : colors.primary,
+                                    },
+                                ]}
+                            >
+                                <Text
+                                    style={{
+                                        fontSize: 10.5,
+                                        fontWeight: '900',
+                                        color: vistaActiva === 'ALQUILER' ? '#92400E' : colors.primary,
+                                    }}
+                                >
+                                    VISTA PREVIA DEL REPORTE PDF
+                                </Text>
+                                <Text style={{ fontSize: 14, fontWeight: '900', color: '#0F172A', marginTop: 3 }}>
+                                    {listaExportActual.length} recibo(s) • {conFotoExportActual} foto(s)
+                                </Text>
+                                <Text style={{ fontSize: 12, fontWeight: '800', color: '#059669', marginTop: 2 }}>
+                                    Total a reportar: {formatMoneda(totalExportActual, vistaActiva === 'ALQUILER' ? monedaAlquiler : 'RD$')}
+                                </Text>
+                            </View>
+
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+                                <TouchableOpacity
+                                    style={[styles.cancelModalBtn, { backgroundColor: colors.inputBg, minWidth: 90 }]}
+                                    onPress={() => setModalPdfVisible(false)}
+                                >
+                                    <Text style={[styles.cancelModalText, { color: colors.subText }]}>Cancelar</Text>
+                                </TouchableOpacity>
+
+                                {Platform.OS === 'android' && (
+                                    <TouchableOpacity
+                                        style={[
+                                            styles.submitModalBtn,
+                                            { flex: 1, minWidth: 115, backgroundColor: colors.primary },
+                                            generandoPdf && { opacity: 0.6 },
+                                        ]}
+                                        disabled={generandoPdf}
+                                        onPress={() => void ejecutarExportacionPdf('COMPARTIR')}
+                                    >
+                                        <Feather name="share-2" size={14} color="#FFFFFF" />
+                                        <Text style={styles.submitModalText}>Compartir</Text>
+                                    </TouchableOpacity>
+                                )}
+
+                                <TouchableOpacity
+                                    style={[
+                                        styles.submitModalBtn,
+                                        {
+                                            flex: 1.4,
+                                            minWidth: 115,
+                                            backgroundColor: vistaActiva === 'ALQUILER' ? '#92400E' : '#1E293B',
+                                        },
+                                        generandoPdf && { opacity: 0.6 },
+                                    ]}
+                                    disabled={generandoPdf}
+                                    onPress={() => void ejecutarExportacionPdf('GUARDAR')}
+                                >
+                                    {generandoPdf ? (
+                                        <ActivityIndicator size="small" color="#FFFFFF" />
+                                    ) : (
+                                        <Feather name="download" size={15} color="#FFFFFF" />
+                                    )}
+                                    <Text style={styles.submitModalText}>
+                                        {generandoPdf
+                                            ? 'Generando...'
+                                            : Platform.OS === 'android'
+                                                ? 'Guardar PDF'
+                                                : 'Descargar PDF'}
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
+                        </View>
+                    </View>
+                </Modal>
+            )}
+
             {/* MODAL RECHAZAR ALQUILER CON MOTIVO (PROPIETARIO) */}
             <Modal
                 visible={modalRechazoAlq !== null}
@@ -1480,6 +2025,8 @@ const styles = StyleSheet.create({
     cancelModalText: { fontSize: 13, fontWeight: '700' },
     submitModalBtn: { flex: 1.6, paddingVertical: 12, borderRadius: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
     submitModalText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+    pdfSwitchBox: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, borderWidth: 1, padding: 12, marginBottom: 12 },
+    pdfPreviewBox: { borderRadius: 12, borderWidth: 1, padding: 13, marginBottom: 12 },
     lightboxBackdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.92)', padding: 24, justifyContent: 'space-between' },
     lightboxHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     lightboxTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },

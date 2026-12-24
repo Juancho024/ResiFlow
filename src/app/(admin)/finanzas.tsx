@@ -18,8 +18,7 @@ import { SessionStore, ResiAlert, UserSession } from '../(auth)/login';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
+import { exportarHtmlAPdf, ModoExportacionPdf, sanitizarNombrePdf } from '../../utils/pdfSaver';
 
 const MEDIA_BASE = 'https://www.jrtechnology.duckdns.org';
 const API_BASE = `${MEDIA_BASE}/systemmanager/api`;
@@ -209,6 +208,7 @@ export default function FinanzasScreen() {
     const [pdfIncluirFotos, setPdfIncluirFotos] = useState(true);
     const [pdfFechaDesde, setPdfFechaDesde] = useState('');
     const [pdfFechaHasta, setPdfFechaHasta] = useState('');
+    const [pdfNombreArchivo, setPdfNombreArchivo] = useState('');
 
     // Modal Visor Voucher / Soporte
     const [visorAbierto, setVisorAbierto] = useState(false);
@@ -680,9 +680,21 @@ export default function FinanzasScreen() {
     };
 
     // FASE 2: Abrir Modal PDF y Generar HTML/PDF
+    const generarNombreSugeridoPdf = (alcance: 'TODOS' | 'UNO', propId: number | null) => {
+        const hoy = new Date().toISOString().split('T')[0];
+        if (alcance === 'UNO' && propId) {
+            const p = mapaPropietarios.get(propId);
+            const apto = p?.apto ? `Apto_${p.apto}` : `Prop_${propId}`;
+            return sanitizarNombrePdf(`Vouchers_${apto}_${hoy}`);
+        }
+        return sanitizarNombrePdf(`Vouchers_ResiFlow_${hoy}`);
+    };
+
+    // FASE 2: Abrir Modal PDF
     const abrirModalExportarPdf = () => {
+        const primerProp = propietarios[0]?.id ?? null;
         setPdfAlcanceProp('TODOS');
-        setPdfPropId(propietarios[0]?.id ?? null);
+        setPdfPropId(primerProp);
         setPdfPropDropdown(false);
         setPdfTipoCuenta('TODOS');
         setPdfEstado('APROBADO');
@@ -690,6 +702,7 @@ export default function FinanzasScreen() {
         setPdfIncluirFotos(true);
         setPdfFechaDesde('');
         setPdfFechaHasta('');
+        setPdfNombreArchivo(generarNombreSugeridoPdf('TODOS', null));
         setModalPdfVisible(true);
     };
 
@@ -912,7 +925,7 @@ export default function FinanzasScreen() {
 <html lang="es">
 <head>
 <meta charset="UTF-8" />
-<title>Reporte de Vouchers - ${escapeHtml(nombreRes)}</title>
+<title>${escapeHtml(sanitizarNombrePdf(pdfNombreArchivo, 'Vouchers_ResiFlow'))}</title>
 <style>
     * { box-sizing: border-box; }
     body {
@@ -1132,7 +1145,7 @@ export default function FinanzasScreen() {
 </html>`;
     };
 
-    const exportarPdfVouchers = async () => {
+    const exportarPdfVouchers = async (modo: ModoExportacionPdf = 'GUARDAR') => {
         if (pdfAlcanceProp === 'UNO' && !pdfPropId) {
             ResiAlert.warning('Selecciona Propietario', 'Elige un propietario específico o cambia el filtro a Todos.');
             return;
@@ -1142,73 +1155,37 @@ export default function FinanzasScreen() {
             return;
         }
 
+        const nombreElegido = pdfNombreArchivo.trim() || generarNombreSugeridoPdf(pdfAlcanceProp, pdfPropId);
+
         setGenerandoPdf(true);
         try {
             const html = construirHtmlPdfVouchers();
+            const resultado = await exportarHtmlAPdf(html, nombreElegido, modo);
 
-            if (Platform.OS === 'web' && typeof window !== 'undefined') {
-                const ventana = window.open('', '_blank', 'width=1024,height=780');
-                if (!ventana) {
-                    ResiAlert.warning(
-                        'Ventana Bloqueada',
-                        'Tu navegador bloqueó la ventana emergente. Permite pop-ups para descargar el PDF.'
-                    );
-                    return;
-                }
-                ventana.document.open();
-                ventana.document.write(html);
-                ventana.document.close();
+            if (resultado.cancelado) {
+                ResiAlert.toast(resultado.mensaje || 'Guardado cancelado', 'INFO');
+                return;
+            }
+            if (!resultado.ok) {
+                ResiAlert.warning('Atención', resultado.mensaje || 'No se pudo completar la exportación.');
+                return;
+            }
 
-                const esperarImagenesEImprimir = () => {
-                    const imgs = Array.from(ventana.document.images || []);
-                    if (imgs.length === 0) {
-                        ventana.focus();
-                        ventana.print();
-                        return;
-                    }
-                    let terminadas = 0;
-                    let yaImprimio = false;
-                    const disparar = () => {
-                        if (yaImprimio) return;
-                        yaImprimio = true;
-                        ventana.focus();
-                        ventana.print();
-                    };
-                    const check = () => {
-                        terminadas += 1;
-                        if (terminadas >= imgs.length) disparar();
-                    };
-                    imgs.forEach((img) => {
-                        if (img.complete) check();
-                        else {
-                            img.onload = check;
-                            img.onerror = check;
-                        }
-                    });
-                    setTimeout(disparar, 4500);
-                };
-
-                setTimeout(esperarImagenesEImprimir, 350);
-                setModalPdfVisible(false);
-                ResiAlert.toast('Vista de impresión / Guardar como PDF lista', 'SUCCESS');
+            setModalPdfVisible(false);
+            if (Platform.OS === 'android' && modo === 'GUARDAR') {
+                ResiAlert.success(
+                    'PDF Guardado',
+                    `El archivo "${resultado.nombreFinal}" se guardó en la carpeta que seleccionaste.`
+                );
             } else {
-                const { uri } = await Print.printToFileAsync({ html });
-                const puedeCompartir = await Sharing.isAvailableAsync();
-                setModalPdfVisible(false);
-                if (puedeCompartir) {
-                    await Sharing.shareAsync(uri, {
-                        mimeType: 'application/pdf',
-                        dialogTitle: 'Exportar Vouchers ResiFlow (PDF)',
-                        UTI: 'com.adobe.pdf',
-                    });
-                } else {
-                    await Print.printAsync({ html });
-                }
-                ResiAlert.toast('PDF de vouchers generado correctamente', 'SUCCESS');
+                ResiAlert.toast(resultado.mensaje || `PDF "${resultado.nombreFinal}" listo`, 'SUCCESS');
             }
         } catch (error) {
             console.error('Error generando PDF de vouchers:', error);
-            ResiAlert.error('Error al Exportar PDF', 'No se pudo generar el archivo PDF. Intenta reducir el rango o verificar conexión.');
+            ResiAlert.error(
+                'Error al Exportar PDF',
+                'No se pudo guardar el archivo PDF. Verifica los permisos de la carpeta o intenta nuevamente.'
+            );
         } finally {
             setGenerandoPdf(false);
         }
@@ -2653,6 +2630,7 @@ export default function FinanzasScreen() {
                                         onPress={() => {
                                             setPdfAlcanceProp('TODOS');
                                             setPdfPropDropdown(false);
+                                            setPdfNombreArchivo(generarNombreSugeridoPdf('TODOS', null));
                                         }}
                                     >
                                         <Text style={[styles.estadoOptionText, { color: colors.subText }, pdfAlcanceProp === 'TODOS' && { color: '#FFFFFF' }]}>
@@ -2665,7 +2643,10 @@ export default function FinanzasScreen() {
                                             { backgroundColor: colors.inputBg, borderColor: colors.border },
                                             pdfAlcanceProp === 'UNO' && { backgroundColor: colors.primary, borderColor: colors.primary },
                                         ]}
-                                        onPress={() => setPdfAlcanceProp('UNO')}
+                                        onPress={() => {
+                                            setPdfAlcanceProp('UNO');
+                                            setPdfNombreArchivo(generarNombreSugeridoPdf('UNO', pdfPropId));
+                                        }}
                                     >
                                         <Text style={[styles.estadoOptionText, { color: colors.subText }, pdfAlcanceProp === 'UNO' && { color: '#FFFFFF' }]}>
                                             Un Propietario Específico
@@ -2694,6 +2675,7 @@ export default function FinanzasScreen() {
                                                             onPress={() => {
                                                                 setPdfPropId(prop.id);
                                                                 setPdfPropDropdown(false);
+                                                                setPdfNombreArchivo(generarNombreSugeridoPdf('UNO', prop.id));
                                                             }}
                                                         >
                                                             <Text style={[styles.dropdownItemText, { color: colors.text }]}>
@@ -2822,6 +2804,43 @@ export default function FinanzasScreen() {
                                     />
                                 </View>
 
+                                {/* Nombre personalizado del archivo */}
+                                <Text style={[styles.label, { color: colors.text }]}>
+                                    5. Nombre del archivo PDF
+                                </Text>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+                                    <TextInput
+                                        style={[
+                                            styles.input,
+                                            {
+                                                flex: 1,
+                                                marginBottom: 0,
+                                                backgroundColor: colors.inputBg,
+                                                borderColor: colors.border,
+                                                color: colors.text,
+                                            },
+                                        ]}
+                                        value={pdfNombreArchivo}
+                                        onChangeText={setPdfNombreArchivo}
+                                        placeholder="Ej: Vouchers_Apto_B2_Dic2026"
+                                        placeholderTextColor={colors.subText}
+                                        autoCapitalize="none"
+                                    />
+                                    <View
+                                        style={{
+                                            height: 44,
+                                            paddingHorizontal: 12,
+                                            borderRadius: 10,
+                                            backgroundColor: colors.inputBg,
+                                            borderWidth: 1,
+                                            borderColor: colors.border,
+                                            justifyContent: 'center',
+                                        }}
+                                    >
+                                        <Text style={{ fontSize: 13, fontWeight: '800', color: colors.subText }}>.pdf</Text>
+                                    </View>
+                                </View>
+
                                 {/* Preview resumen en vivo */}
                                 <View style={[styles.calcPreviewBox, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}>
                                     <Text style={{ fontSize: 11, fontWeight: '900', color: colors.primary }}>
@@ -2838,18 +2857,53 @@ export default function FinanzasScreen() {
                                     </Text>
                                 </View>
 
-                                <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
-                                    <TouchableOpacity style={[styles.cancelBtn, { backgroundColor: colors.inputBg }]} onPress={() => setModalPdfVisible(false)}>
+                                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+                                    <TouchableOpacity
+                                        style={[styles.cancelBtn, { backgroundColor: colors.inputBg, minWidth: 90 }]}
+                                        onPress={() => setModalPdfVisible(false)}
+                                    >
                                         <Text style={[styles.cancelBtnText, { color: colors.text }]}>Cancelar</Text>
                                     </TouchableOpacity>
+
+                                    {Platform.OS === 'android' && (
+                                        <TouchableOpacity
+                                            style={[
+                                                styles.saveBtn,
+                                                {
+                                                    flex: 1,
+                                                    minWidth: 115,
+                                                    backgroundColor: colors.primary,
+                                                    flexDirection: 'row',
+                                                    justifyContent: 'center',
+                                                    alignItems: 'center',
+                                                    gap: 6,
+                                                },
+                                                (generandoPdf || resumenPdf.cantidad === 0) && { opacity: 0.55 },
+                                            ]}
+                                            disabled={generandoPdf || resumenPdf.cantidad === 0}
+                                            onPress={() => void exportarPdfVouchers('COMPARTIR')}
+                                        >
+                                            <Feather name="share-2" size={14} color="#FFFFFF" />
+                                            <Text style={styles.saveBtnText}>Compartir</Text>
+                                        </TouchableOpacity>
+                                    )}
+
                                     <TouchableOpacity
                                         style={[
                                             styles.saveBtn,
-                                            { backgroundColor: '#1E293B', flexDirection: 'row', justifyContent: 'center', gap: 8 },
+                                            {
+                                                flex: 1.4,
+                                                minWidth: 115,
+                                                backgroundColor: '#1E293B',
+                                                flexDirection: 'row',
+                                                justifyContent: 'center',
+                                                alignItems: 'center',
+                                                gap: 7,
+                                            },
                                             (generandoPdf || resumenPdf.cantidad === 0) && { opacity: 0.55 },
                                         ]}
                                         disabled={generandoPdf || resumenPdf.cantidad === 0}
-                                        onPress={() => void exportarPdfVouchers()}
+                                        onPress={() => void exportarPdfVouchers('GUARDAR')}
                                     >
                                         {generandoPdf ? (
                                             <ActivityIndicator size="small" color="#FFFFFF" />
@@ -2857,7 +2911,11 @@ export default function FinanzasScreen() {
                                             <Feather name="download" size={15} color="#FFFFFF" />
                                         )}
                                         <Text style={styles.saveBtnText}>
-                                            {generandoPdf ? 'Generando PDF...' : 'Descargar PDF'}
+                                            {generandoPdf
+                                                ? 'Generando...'
+                                                : Platform.OS === 'android'
+                                                    ? 'Guardar PDF'
+                                                    : 'Descargar PDF'}
                                         </Text>
                                     </TouchableOpacity>
                                 </View>

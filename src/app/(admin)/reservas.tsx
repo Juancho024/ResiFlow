@@ -16,11 +16,11 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SessionStore, ResiAlert } from '../(auth)/login';
 import { useAppTheme } from '../../hooks/useAppTheme';
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
 import { QrScannerModal } from '../components/QrScannerModal';
+import { exportarHtmlAPdf, ModoExportacionPdf, sanitizarNombrePdf } from '../../utils/pdfSaver';
 
 const API_BASE = 'https://www.jrtechnology.duckdns.org/systemmanager/api';
 
@@ -56,8 +56,17 @@ const formatearFechaHora = (iso: string) => {
     return iso.replace('T', ' ').substring(0, 16);
 };
 
+const escapeHtml = (valor: any): string =>
+    String(valor ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+
 export default function ReservasQrScreen() {
     const router = useRouter();
+    const insets = useSafeAreaInsets();
     const { width } = useWindowDimensions();
     const isDesktop = width >= 900;
     const { colors } = useAppTheme();
@@ -110,11 +119,25 @@ export default function ReservasQrScreen() {
     const [checkOutHora, setCheckOutHora] = useState('11:00');
     const [personasAirbnb] = useState('2');
 
-    // Modal Visor QR y Validador Lector
+    // Modal Visor QR, Exportación PDF y Validador Lector
     const [paseSeleccionado, setPaseSeleccionado] = useState<AccesoQrItem | null>(null);
+    const [pdfNombrePase, setPdfNombrePase] = useState('');
+    const [exportandoPdf, setExportandoPdf] = useState(false);
     const [modalValidadorVisible, setModalValidadorVisible] = useState(false);
     const [tokenValidarInput, setTokenValidarInput] = useState('');
     const [resultadoValidacion, setResultadoValidacion] = useState<any | null>(null);
+
+    const generarNombreSugeridoPase = (pase: AccesoQrItem) => {
+        const prefijo = pase.tipo === 'AIRBNB' ? 'Pase_Airbnb' : 'Reserva_QR';
+        const detalle = pase.tipo === 'AIRBNB' ? pase.nombreInvitado : pase.destino;
+        const fecha = String(pase.fechaInicio || '').split('T')[0] || new Date().toISOString().split('T')[0];
+        return sanitizarNombrePdf(`${prefijo}_${detalle}_Apto_${pase.apto}_${fecha}`, 'Pase_QR_ResiFlow');
+    };
+
+    const abrirModalPase = (pase: AccesoQrItem) => {
+        setPdfNombrePase(generarNombreSugeridoPase(pase));
+        setPaseSeleccionado(pase);
+    };
 
     useEffect(() => {
         void cargarAccesos();
@@ -272,7 +295,7 @@ export default function ReservasQrScreen() {
             const data = await res.json().catch(() => ({}));
             if (res.ok) {
                 await cargarAccesos();
-                setPaseSeleccionado(data);
+                abrirModalPase(data);
                 ResiAlert.success(
                     '¡Reserva Confirmada!',
                     `Se generó tu código QR de acceso para ${areaSeleccionada} el ${fechaReserva}.`
@@ -329,7 +352,7 @@ export default function ReservasQrScreen() {
                 setHuespedNombre('');
                 setHuespedDoc('');
                 await cargarAccesos();
-                setPaseSeleccionado(data);
+                abrirModalPase(data);
                 ResiAlert.success(
                     'Pase Airbnb Generado',
                     `El QR de ${payload.nombreInvitado} estará activo únicamente desde el ${checkInFecha} (${checkInHora}) hasta el ${checkOutFecha} (${checkOutHora}).`
@@ -395,7 +418,6 @@ export default function ReservasQrScreen() {
             });
             const data = await res.json().catch(() => null);
 
-            // Solo cerramos sesión si el 401 vino del filtro JWT (no trae campo "acceso")
             if (res.status === 401 && data?.acceso === undefined) {
                 SessionStore.handleUnauthorized(res.status, router);
                 return;
@@ -424,74 +446,266 @@ export default function ReservasQrScreen() {
         }, 180);
     };
 
-    const compartirPasePDF = async (pase: AccesoQrItem) => {
+    // PDF del Pase QR unificado con el diseño corporativo de finanzas.tsx
+    const construirHtmlPasePdf = (pase: AccesoQrItem, nombreDoc: string): string => {
         const qrUrl = obtenerUrlImagenQR(pase.tokenQr);
         const nombreCondo = session?.torre || `Residencial #${idResidencial}`;
+        const esAirbnb = pase.tipo === 'AIRBNB';
+        const fechaHoy = new Date().toLocaleString('es-DO', {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+        });
 
-        const html = `
-            <html>
-                <head>
-                    <meta charset="utf-8" />
-                    <style>
-                        body { font-family: 'Helvetica', Arial, sans-serif; background: #F8FAFC; padding: 30px; text-align: center; }
-                        .ticket { max-width: 420px; margin: 0 auto; background: #FFFFFF; border-radius: 20px; overflow: hidden; border: 2px solid #E2E8F0; box-shadow: 0 10px 25px rgba(0,0,0,0.08); }
-                        .header { background: #1E1B4B; color: #FFFFFF; padding: 22px; }
-                        .condo { font-size: 20px; font-weight: bold; letter-spacing: 0.5px; }
-                        .badge { display: inline-block; margin-top: 8px; background: #3B38F6; color: #FFF; padding: 5px 14px; border-radius: 12px; font-size: 11px; font-weight: bold; }
-                        .qr-box { padding: 24px; }
-                        .qr-img { width: 220px; height: 220px; border: 4px solid #1E1B4B; border-radius: 16px; padding: 8px; }
-                        .token { font-family: monospace; font-size: 13px; color: #64748B; margin-top: 8px; font-weight: bold; }
-                        .details { padding: 0 24px 24px 24px; text-align: left; font-size: 13px; color: #1E293B; line-height: 1.7; }
-                        .row { display: flex; justify-content: space-between; border-bottom: 1px solid #F1F5F9; padding: 6px 0; }
-                        .footer { background: #F1F5F9; padding: 12px; font-size: 11px; color: #64748B; }
-                    </style>
-                </head>
-                <body>
-                    <div class="ticket">
-                        <div class="header">
-                            <div class="condo">${nombreCondo}</div>
-                            <div class="badge">${pase.tipo === 'AIRBNB' ? 'PASE TEMPORAL AIRBNB / HUÉSPED' : 'RESERVA DE ÁREA COMÚN'}</div>
-                        </div>
-                        <div class="qr-box">
-                            <img src="${qrUrl}" class="qr-img" />
-                            <div class="token">${pase.tokenQr}</div>
-                        </div>
-                        <div class="details">
-                            <div class="row"><b>Zona Autorizada:</b> <span>${pase.destino}</span></div>
-                            <div class="row"><b>Unidad / Apto:</b> <span>Apto ${pase.apto} (${pase.propietario})</span></div>
-                            <div class="row"><b>Titular / Huésped:</b> <span>${pase.nombreInvitado}</span></div>
-                            <div class="row"><b>Documento ID:</b> <span>${pase.documentoInvitado || 'N/A'}</span></div>
-                            <div class="row"><b>Válido Desde:</b> <span>${formatearFechaHora(pase.fechaInicio)}</span></div>
-                            <div class="row"><b>Válido Hasta:</b> <span>${formatearFechaHora(pase.fechaFin)}</span></div>
-                        </div>
-                        <div class="footer">
-                            Presenta este código QR frente al lector óptico de la entrada. El código se desactivará automáticamente al finalizar el horario indicado.
-                        </div>
-                    </div>
-                </body>
-            </html>
-        `;
+        return `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<title>${escapeHtml(nombreDoc)}</title>
+<style>
+    * { box-sizing: border-box; }
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        color: #0F172A;
+        background: #FFFFFF;
+        margin: 0;
+        padding: 24px;
+        font-size: 12px;
+        line-height: 1.45;
+    }
+    .doc-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        border-bottom: 3px solid #1E1B4B;
+        padding-bottom: 14px;
+        margin-bottom: 22px;
+        gap: 16px;
+    }
+    .doc-brand { font-size: 11px; font-weight: 800; letter-spacing: 1px; color: #4F46E5; text-transform: uppercase; }
+    .doc-title { font-size: 21px; font-weight: 900; margin: 4px 0 4px 0; color: #0F172A; }
+    .doc-sub { font-size: 12px; color: #475569; margin: 0; }
+    .doc-meta-box {
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-radius: 10px;
+        padding: 10px 14px;
+        min-width: 210px;
+        font-size: 11px;
+    }
+    .doc-meta-box div { margin-bottom: 3px; }
+    .ticket {
+        max-width: 520px;
+        margin: 0 auto;
+        background: #FFFFFF;
+        border-radius: 16px;
+        overflow: hidden;
+        border: 1.5px solid #CBD5E1;
+    }
+    .ticket-top {
+        background: #1E1B4B;
+        color: #FFFFFF;
+        padding: 18px 22px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+    }
+    .ticket-top h2 { margin: 0; font-size: 16px; font-weight: 900; }
+    .ticket-top p { margin: 3px 0 0 0; font-size: 11px; color: #CBD5E1; }
+    .pill {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 8px;
+        font-size: 10px;
+        font-weight: 800;
+        text-transform: uppercase;
+        white-space: nowrap;
+    }
+    .pill-airbnb { background: #FEE2E2; color: #991B1B; }
+    .pill-area { background: #E0E7FF; color: #3730A3; }
+    .qr-section {
+        text-align: center;
+        padding: 24px 20px 18px 20px;
+        background: #F8FAFC;
+        border-bottom: 1px dashed #CBD5E1;
+    }
+    .qr-frame {
+        display: inline-block;
+        background: #FFFFFF;
+        border: 3px solid #1E1B4B;
+        border-radius: 16px;
+        padding: 10px;
+    }
+    .qr-img { width: 220px; height: 220px; display: block; }
+    .token {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 13px;
+        color: #334155;
+        margin-top: 10px;
+        font-weight: 800;
+        letter-spacing: 0.6px;
+    }
+    .kpi-vigencia {
+        display: flex;
+        gap: 10px;
+        padding: 16px 20px 6px 20px;
+    }
+    .kv {
+        flex: 1;
+        border: 1px solid #E2E8F0;
+        border-radius: 10px;
+        padding: 10px 12px;
+        background: #F8FAFC;
+    }
+    .kv.in { border-top: 3px solid #059669; background: #ECFDF5; }
+    .kv.out { border-top: 3px solid #DC2626; background: #FEF2F2; }
+    .kv-lbl { font-size: 9.5px; font-weight: 800; color: #64748B; text-transform: uppercase; }
+    .kv-val { font-size: 13px; font-weight: 900; color: #0F172A; margin-top: 3px; }
+    .details {
+        padding: 12px 20px 20px 20px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    td { padding: 8px 4px; border-bottom: 1px solid #E2E8F0; }
+    td.k { color: #64748B; font-weight: 700; width: 38%; }
+    td.v { color: #0F172A; font-weight: 800; text-align: right; }
+    .notice {
+        background: #F1F5F9;
+        padding: 12px 18px;
+        font-size: 11px;
+        color: #475569;
+        text-align: center;
+        border-top: 1px solid #E2E8F0;
+    }
+    .footer-note {
+        margin-top: 20px;
+        padding-top: 10px;
+        border-top: 1px solid #E2E8F0;
+        text-align: center;
+        color: #64748B;
+        font-size: 10.5px;
+    }
+    @media print {
+        body { padding: 10px; }
+        @page { margin: 12mm; }
+    }
+</style>
+</head>
+<body>
+    <header class="doc-header">
+        <div>
+            <div class="doc-brand">ResiFlow • Control de Acceso Inteligente QR</div>
+            <h1 class="doc-title">${esAirbnb ? 'Pase Temporal de Huésped / Airbnb' : 'Pase de Reserva de Área Común'}</h1>
+            <p class="doc-sub">${escapeHtml(nombreCondo)} • Emitido el ${escapeHtml(fechaHoy)}</p>
+        </div>
+        <div class="doc-meta-box">
+            <div><strong>Unidad:</strong> Apto ${escapeHtml(pase.apto)}</div>
+            <div><strong>Anfitrión:</strong> ${escapeHtml(pase.propietario)}</div>
+            <div><strong>Estado:</strong> ${escapeHtml(pase.estado)}</div>
+        </div>
+    </header>
 
-        if (Platform.OS === 'web' && typeof window !== 'undefined') {
-            const win = window.open('', '_blank');
-            if (win) {
-                win.document.write(html + '<script>window.onload = () => window.print();</script>');
-                win.document.close();
+    <main class="ticket">
+        <div class="ticket-top">
+            <div>
+                <h2>${escapeHtml(pase.destino)}</h2>
+                <p>Apto ${escapeHtml(pase.apto)} • ${escapeHtml(nombreCondo)}</p>
+            </div>
+            <span class="pill ${esAirbnb ? 'pill-airbnb' : 'pill-area'}">
+                ${esAirbnb ? 'PASE AIRBNB' : 'ÁREA COMÚN'}
+            </span>
+        </div>
+
+        <div class="qr-section">
+            <div class="qr-frame">
+                <img src="${escapeHtml(qrUrl)}" class="qr-img" alt="Código QR de Acceso" />
+            </div>
+            <div class="token">${escapeHtml(pase.tokenQr)}</div>
+        </div>
+
+        <div class="kpi-vigencia">
+            <div class="kv in">
+                <div class="kv-lbl">Válido Desde</div>
+                <div class="kv-val">${escapeHtml(formatearFechaHora(pase.fechaInicio))}</div>
+            </div>
+            <div class="kv out">
+                <div class="kv-lbl">Válido Hasta</div>
+                <div class="kv-val">${escapeHtml(formatearFechaHora(pase.fechaFin))}</div>
+            </div>
+        </div>
+
+        <div class="details">
+            <table>
+                <tr>
+                    <td class="k">Titular / Huésped</td>
+                    <td class="v">${escapeHtml(pase.nombreInvitado)}</td>
+                </tr>
+                <tr>
+                    <td class="k">Documento ID</td>
+                    <td class="v">${escapeHtml(pase.documentoInvitado || 'N/A')}</td>
+                </tr>
+                <tr>
+                    <td class="k">Personas Autorizadas</td>
+                    <td class="v">${escapeHtml(pase.cantidadPersonas || 1)}</td>
+                </tr>
+                <tr>
+                    <td class="k">Unidad / Anfitrión</td>
+                    <td class="v">Apto ${escapeHtml(pase.apto)} (${escapeHtml(pase.propietario)})</td>
+                </tr>
+            </table>
+        </div>
+
+        <div class="notice">
+            Presenta este código QR en portería o frente al lector óptico de la entrada. El acceso se desactivará automáticamente al finalizar la vigencia indicada.
+        </div>
+    </main>
+
+    <footer class="footer-note">
+        Pase digital certificado por ResiFlow • ${escapeHtml(nombreCondo)}
+    </footer>
+</body>
+</html>`;
+    };
+
+    const exportarPaseQrPdf = async (pase: AccesoQrItem, modo: ModoExportacionPdf = 'GUARDAR') => {
+        const nombreElegido = sanitizarNombrePdf(
+            pdfNombrePase.trim() || generarNombreSugeridoPase(pase),
+            'Pase_QR_ResiFlow'
+        );
+
+        setExportandoPdf(true);
+        try {
+            const html = construirHtmlPasePdf(pase, nombreElegido);
+            const resultado = await exportarHtmlAPdf(html, nombreElegido, modo);
+
+            if (resultado.cancelado) {
+                ResiAlert.toast(resultado.mensaje || 'Guardado cancelado', 'INFO');
+                return;
             }
-        } else {
-            try {
-                const { uri } = await Print.printToFileAsync({ html });
-                if (await Sharing.isAvailableAsync()) {
-                    await Sharing.shareAsync(uri, {
-                        mimeType: 'application/pdf',
-                        dialogTitle: `Pase QR - ${pase.nombreInvitado}`,
-                    });
-                }
-            } catch (e) {
-                ResiAlert.error('Error', 'No se pudo exportar el Pase QR.');
+            if (!resultado.ok) {
+                ResiAlert.warning('Atención', resultado.mensaje || 'No se pudo completar la exportación.');
+                return;
             }
+
+            if (Platform.OS === 'android' && modo === 'GUARDAR') {
+                ResiAlert.success(
+                    'Pase QR Guardado',
+                    `El archivo "${resultado.nombreFinal}" se guardó en la carpeta que seleccionaste.`
+                );
+            } else {
+                ResiAlert.toast(resultado.mensaje || `Pase "${resultado.nombreFinal}" listo`, 'SUCCESS');
+            }
+        } catch (e) {
+            console.error('Error exportando Pase QR PDF:', e);
+            ResiAlert.error('Error al Exportar PDF', 'No se pudo guardar el Pase QR. Verifica los permisos e intenta nuevamente.');
+        } finally {
+            setExportandoPdf(false);
         }
     };
+
+    const bottomSafeModal = Platform.OS === 'android' ? Math.max(insets.bottom + 18, 36) : Math.max(insets.bottom, 20);
 
     return (
         <KeyboardAvoidingView
@@ -696,7 +910,7 @@ export default function ReservasQrScreen() {
                                     </Text>
                                     {reservasDelDiaSeleccionado.map((r) => (
                                         <Text key={r.id} style={{ fontSize: 11, color: colors.text, marginTop: 2 }}>
-                                            - De {r.fechaInicio.substring(11, 16)} a {r.fechaFin.substring(11, 16)} (Apto {r.apto})
+                                            • De {r.fechaInicio.substring(11, 16)} a {r.fechaFin.substring(11, 16)} (Apto {r.apto})
                                         </Text>
                                     ))}
                                 </View>
@@ -925,7 +1139,7 @@ export default function ReservasQrScreen() {
                                         <TouchableOpacity
                                             key={item.id}
                                             activeOpacity={0.85}
-                                            onPress={() => setPaseSeleccionado(item)}
+                                            onPress={() => abrirModalPase(item)}
                                             style={[
                                                 styles.paseCard,
                                                 { backgroundColor: colors.card, borderColor: colors.border },
@@ -995,7 +1209,7 @@ export default function ReservasQrScreen() {
                                                     Lecturas en puerta: {item.usosRegistrados || 0}
                                                 </Text>
                                                 <Text style={{ fontSize: 11, color: colors.primary, fontWeight: '800' }}>
-                                                    Ver QR / Compartir →
+                                                    Ver QR / Exportar →
                                                 </Text>
                                             </View>
                                         </TouchableOpacity>
@@ -1006,17 +1220,21 @@ export default function ReservasQrScreen() {
                     </View>
                 )}
 
-                {/* MODAL DEL PASE QR DIGITAL */}
+                {/* MODAL DEL PASE QR DIGITAL + EXPORTACIÓN PDF CON NOMBRE Y CARPETA */}
                 <Modal
                     visible={paseSeleccionado !== null}
                     transparent
+                    statusBarTranslucent
                     animationType="fade"
                     onRequestClose={() => setPaseSeleccionado(null)}
                 >
-                    <View style={styles.modalBackdrop}>
-                        <View style={[styles.ticketModal, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                    <KeyboardAvoidingView
+                        style={[styles.modalBackdrop, { paddingBottom: bottomSafeModal }]}
+                        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                    >
+                        <View style={[styles.ticketModal, { backgroundColor: colors.card, borderColor: colors.border, maxHeight: '92%' }]}>
                             <View style={styles.ticketHeader}>
-                                <View>
+                                <View style={{ flex: 1, paddingRight: 10 }}>
                                     <Text style={styles.ticketCondoTitle}>
                                         {session?.torre || `Residencial #${idResidencial}`}
                                     </Text>
@@ -1032,11 +1250,15 @@ export default function ReservasQrScreen() {
                             </View>
 
                             {paseSeleccionado && (
-                                <View style={{ padding: 20, alignItems: 'center' }}>
+                                <ScrollView
+                                    showsVerticalScrollIndicator={false}
+                                    keyboardShouldPersistTaps="handled"
+                                    contentContainerStyle={{ padding: 20, alignItems: 'center' }}
+                                >
                                     <View style={styles.qrFrame}>
                                         <Image
                                             source={{ uri: obtenerUrlImagenQR(paseSeleccionado.tokenQr) }}
-                                            style={{ width: 200, height: 200 }}
+                                            style={{ width: 190, height: 190 }}
                                             resizeMode="contain"
                                         />
                                     </View>
@@ -1059,13 +1281,76 @@ export default function ReservasQrScreen() {
                                         </Text>
                                     </View>
 
-                                    <View style={{ flexDirection: 'row', gap: 10, width: '100%', marginTop: 16 }}>
+                                    {/* Nombre personalizado del archivo PDF */}
+                                    <View style={{ width: '100%', marginTop: 14 }}>
+                                        <Text style={[styles.label, { color: colors.text }]}>
+                                            Nombre del archivo PDF
+                                        </Text>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                                            <TextInput
+                                                style={[
+                                                    styles.input,
+                                                    {
+                                                        flex: 1,
+                                                        backgroundColor: colors.inputBg,
+                                                        borderColor: colors.border,
+                                                        color: colors.text,
+                                                    },
+                                                ]}
+                                                value={pdfNombrePase}
+                                                onChangeText={setPdfNombrePase}
+                                                placeholder="Ej: Pase_Airbnb_Apto_A1"
+                                                placeholderTextColor={colors.subText}
+                                                autoCapitalize="none"
+                                            />
+                                            <View
+                                                style={[
+                                                    styles.extBadge,
+                                                    { backgroundColor: colors.inputBg, borderColor: colors.border },
+                                                ]}
+                                            >
+                                                <Text style={{ fontSize: 12, fontWeight: '800', color: colors.subText }}>.pdf</Text>
+                                            </View>
+                                        </View>
+                                    </View>
+
+                                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, width: '100%', marginTop: 14 }}>
+                                        {Platform.OS === 'android' && (
+                                            <TouchableOpacity
+                                                style={[
+                                                    styles.shareBtn,
+                                                    { backgroundColor: colors.primary, minWidth: 115 },
+                                                    exportandoPdf && { opacity: 0.6 },
+                                                ]}
+                                                disabled={exportandoPdf}
+                                                onPress={() => void exportarPaseQrPdf(paseSeleccionado, 'COMPARTIR')}
+                                            >
+                                                <Feather name="share-2" size={15} color="#FFF" />
+                                                <Text style={styles.shareBtnText}>Compartir</Text>
+                                            </TouchableOpacity>
+                                        )}
+
                                         <TouchableOpacity
-                                            style={[styles.shareBtn, { backgroundColor: colors.primary }]}
-                                            onPress={() => void compartirPasePDF(paseSeleccionado)}
+                                            style={[
+                                                styles.shareBtn,
+                                                { backgroundColor: '#1E293B', minWidth: 115, flex: 1.3 },
+                                                exportandoPdf && { opacity: 0.6 },
+                                            ]}
+                                            disabled={exportandoPdf}
+                                            onPress={() => void exportarPaseQrPdf(paseSeleccionado, 'GUARDAR')}
                                         >
-                                            <Feather name="share-2" size={16} color="#FFF" />
-                                            <Text style={styles.shareBtnText}>Compartir Pase (WhatsApp / PDF)</Text>
+                                            {exportandoPdf ? (
+                                                <ActivityIndicator size="small" color="#FFFFFF" />
+                                            ) : (
+                                                <Feather name="download" size={15} color="#FFF" />
+                                            )}
+                                            <Text style={styles.shareBtnText}>
+                                                {exportandoPdf
+                                                    ? 'Generando...'
+                                                    : Platform.OS === 'android'
+                                                        ? 'Guardar PDF'
+                                                        : 'Descargar PDF'}
+                                            </Text>
                                         </TouchableOpacity>
 
                                         {paseSeleccionado.estado === 'ACTIVO' && (
@@ -1077,10 +1362,10 @@ export default function ReservasQrScreen() {
                                             </TouchableOpacity>
                                         )}
                                     </View>
-                                </View>
+                                </ScrollView>
                             )}
                         </View>
-                    </View>
+                    </KeyboardAvoidingView>
                 </Modal>
 
                 {/* MODAL VALIDADOR / ESCÁNER DE PUERTA (SOLO ADMIN) */}
@@ -1303,6 +1588,13 @@ const styles = StyleSheet.create({
         textAlignVertical: 'center',
         outlineStyle: 'none',
     } as any,
+    extBadge: {
+        height: 42,
+        paddingHorizontal: 12,
+        borderRadius: 10,
+        borderWidth: 1,
+        justifyContent: 'center',
+    },
     availabilityBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 10, marginTop: 12 },
     primaryBtn: { minHeight: 48, paddingHorizontal: 12, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 16 },
     primaryBtnText: { color: '#FFF', fontSize: 14, fontWeight: '800', flexShrink: 1, textAlign: 'center' },
@@ -1312,15 +1604,15 @@ const styles = StyleSheet.create({
     statusBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
     cardFooterRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 12, paddingTop: 10, borderTopWidth: 1 },
     modalBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.75)', justifyContent: 'center', alignItems: 'center', padding: 18 },
-    ticketModal: { width: '100%', maxWidth: 420, borderRadius: 22, overflow: 'hidden', borderWidth: 1 },
+    ticketModal: { width: '100%', maxWidth: 440, borderRadius: 22, overflow: 'hidden', borderWidth: 1 },
     ticketHeader: { backgroundColor: '#1E1B4B', padding: 18, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     ticketCondoTitle: { color: '#FFF', fontSize: 17, fontWeight: '800' },
     ticketSub: { color: '#A5B4FC', fontSize: 10, fontWeight: '800', marginTop: 2 },
     qrFrame: { padding: 12, backgroundColor: '#FFF', borderRadius: 16, borderWidth: 3, borderColor: '#1E1B4B' },
     tokenCodeText: { fontSize: 12, fontWeight: '800', marginTop: 8, letterSpacing: 0.6 },
     ticketInfoBox: { width: '100%', borderRadius: 12, padding: 14, marginTop: 14 },
-    shareBtn: { flex: 1, height: 44, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-    shareBtnText: { color: '#FFF', fontSize: 13, fontWeight: '800' },
+    shareBtn: { flex: 1, height: 44, paddingHorizontal: 12, borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+    shareBtnText: { color: '#FFF', fontSize: 12.5, fontWeight: '800' },
     revokeBtn: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
     listModalCard: { width: '100%', maxWidth: 360, borderRadius: 18, borderWidth: 1, overflow: 'hidden' },
     listModalHeader: { padding: 16, borderBottomWidth: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

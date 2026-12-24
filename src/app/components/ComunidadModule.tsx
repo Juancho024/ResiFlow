@@ -1,4 +1,4 @@
-import React, {useState, useEffect, useMemo} from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
     View,
     Text,
@@ -15,16 +15,15 @@ import {
     KeyboardAvoidingView,
     RefreshControl,
 } from 'react-native';
-import {useRouter} from 'expo-router';
-import {Feather, MaterialCommunityIcons} from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {SessionStore, ResiAlert, UserSession} from '../(auth)/login';
-import {useAppTheme} from '../../hooks/useAppTheme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SessionStore, ResiAlert, UserSession } from '../(auth)/login';
+import { useAppTheme } from '../../hooks/useAppTheme';
+import { exportarHtmlAPdf, ModoExportacionPdf, sanitizarNombrePdf } from '../../utils/pdfSaver';
 
 const MEDIA_BASE = 'https://www.jrtechnology.duckdns.org';
 const API_BASE = `${MEDIA_BASE}/systemmanager/api`;
@@ -137,6 +136,14 @@ const formatearFecha = (iso?: string) => {
     return String(iso).replace('T', ' ').substring(0, 16);
 };
 
+const escapeHtml = (valor: any): string =>
+    String(valor ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+
 export type ComunidadSubTab = 'PAQUETES' | 'VOTACIONES' | 'DOCUMENTOS' | 'EMERGENCIAS' | 'PORTERIA';
 
 interface ComunidadModuleProps {
@@ -157,10 +164,10 @@ const fetchConTimeout = async (url: string, headers: Record<string, string>, ms 
     }
 };
 
-export function ComunidadModule({tabControlado, ocultarCabecera = false}: ComunidadModuleProps = {}) {
+export function ComunidadModule({ tabControlado, ocultarCabecera = false }: ComunidadModuleProps = {}) {
     const router = useRouter();
     const insets = useSafeAreaInsets();
-    const {colors, darkMode} = useAppTheme();
+    const { colors } = useAppTheme();
 
     const [session] = useState<UserSession | null>(() => SessionStore.getSession());
     const idResidencial = session?.idResidencial || 1;
@@ -184,6 +191,12 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
     const [votacionExpandidaId, setVotacionExpandidaId] = useState<number | null>(null);
     const [visorImagenUrl, setVisorImagenUrl] = useState<string | null>(null);
     const [votandoId, setVotandoId] = useState<number | null>(null);
+
+    // Modal Exportar Acta PDF (nombre personalizado + guardado en carpeta Android)
+    const [actaExportando, setActaExportando] = useState<VotacionItem | null>(null);
+    const [actaNombreArchivo, setActaNombreArchivo] = useState('');
+    const [actaIncluirNominal, setActaIncluirNominal] = useState(true);
+    const [generandoActaPdf, setGenerandoActaPdf] = useState(false);
 
     // Modal Nuevo Paquete (Admin)
     const [modalPaqVisible, setModalPaqVisible] = useState(false);
@@ -431,7 +444,7 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
     };
 
     // =========================================================================
-    // 2. ACCIONES VOTACIONES DE ASAMBLEA + ACTA PDF
+    // 2. ACCIONES VOTACIONES DE ASAMBLEA + ACTA PDF UNIFICADA
     // =========================================================================
     const crearVotacion = async () => {
         const limpias = votOpciones.map((o) => o.trim()).filter(Boolean);
@@ -484,7 +497,7 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                     const res = await fetch(`${API_BASE}/votaciones/${v.id}/votar`, {
                         method: 'POST',
                         headers: SessionStore.getAuthHeaders(true),
-                        body: JSON.stringify({opcionElegida: opcion}),
+                        body: JSON.stringify({ opcionElegida: opcion }),
                     });
                     if (SessionStore.handleUnauthorized(res.status, router)) return;
                     const data = await res.json().catch(() => null);
@@ -523,93 +536,324 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
         });
     };
 
-    const exportarActaPDF = async (v: VotacionItem) => {
+    const generarNombreSugeridoActa = (v: VotacionItem) => {
+        const hoy = new Date().toISOString().split('T')[0];
+        const tituloCorto = String(v.titulo || 'Votacion').slice(0, 32);
+        return sanitizarNombrePdf(`Acta_Asamblea_${tituloCorto}_${hoy}`, `Acta_Asamblea_${v.id}`);
+    };
+
+    const abrirModalExportarActa = (v: VotacionItem) => {
+        setActaExportando(v);
+        setActaNombreArchivo(generarNombreSugeridoActa(v));
+        setActaIncluirNominal((v.detalleVotos || []).length > 0);
+    };
+
+    const construirHtmlActaPdf = (v: VotacionItem, nombreDoc: string, incluirNominal: boolean): string => {
         const nombreCondo = session?.torre || `Residencial #${idResidencial}`;
-        const filasResultados = v.resultados
+        const fechaHoy = new Date().toLocaleString('es-DO', {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+        });
+        const quorumPct = v.totalUnidades > 0 ? Math.round((v.totalVotos / v.totalUnidades) * 100) : 0;
+
+        const opcionLider = [...(v.resultados || [])].sort((a, b) => b.votos - a.votos)[0];
+        const textoGanadora =
+            opcionLider && opcionLider.votos > 0
+                ? `${opcionLider.opcion} (${opcionLider.porcentaje}%)`
+                : 'Sin votos aún';
+
+        const filasResultados = (v.resultados || [])
             .map(
-                (r) => `
-                <tr>
-                    <td><b>${r.opcion}</b></td>
-                    <td style="text-align:center;">${r.votos}</td>
-                    <td style="text-align:right;"><b>${r.porcentaje}%</b></td>
+                (r, idx) => `
+                <tr ${idx % 2 !== 0 ? 'class="zebra"' : ''}>
+                    <td><strong>${escapeHtml(r.opcion)}</strong></td>
+                    <td>
+                        <div class="bar-wrap">
+                            <div class="bar-fill" style="width:${Math.min(100, Math.max(0, Number(r.porcentaje || 0)))}%;"></div>
+                        </div>
+                    </td>
+                    <td class="num-plain">${escapeHtml(r.votos)}</td>
+                    <td class="num">${escapeHtml(r.porcentaje)}%</td>
                 </tr>`
             )
             .join('');
 
-        const filasNominales = (v.detalleVotos || [])
-            .map(
-                (dv) => `
-                <tr>
-                    <td><b>${dv.apto}</b></td>
-                    <td>${dv.nombreVotante || 'Propietario'}</td>
-                    <td>${dv.opcionElegida}</td>
-                    <td>${formatearFecha(dv.fechaVoto)}</td>
-                </tr>`
-            )
-            .join('');
+        const filasNominales =
+            incluirNominal && (v.detalleVotos || []).length > 0
+                ? (v.detalleVotos || [])
+                    .map(
+                        (dv, idx) => `
+                        <tr ${idx % 2 !== 0 ? 'class="zebra"' : ''}>
+                            <td><strong>${escapeHtml(dv.apto)}</strong></td>
+                            <td>${escapeHtml(dv.nombreVotante || 'Propietario')}</td>
+                            <td><span class="pill pill-mant">${escapeHtml(dv.opcionElegida)}</span></td>
+                            <td>${escapeHtml(formatearFecha(dv.fechaVoto))}</td>
+                        </tr>`
+                    )
+                    .join('')
+                : '';
 
-        const html = `
-            <html>
-                <head>
-                    <meta charset="utf-8" />
-                    <title>Acta de Votación - ${v.titulo}</title>
-                    <style>
-                        body { font-family: Helvetica, Arial, sans-serif; padding: 28px; color: #0F172A; font-size: 12px; }
-                        h1 { color: #1E1B4B; font-size: 20px; margin-bottom: 4px; text-align: center; }
-                        .sub { text-align: center; color: #64748B; margin-bottom: 20px; }
-                        .box { background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 8px; padding: 14px; margin-bottom: 18px; }
-                        table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
-                        th { background: #1E1B4B; color: #FFF; padding: 8px; text-align: left; }
-                        td { padding: 8px; border-bottom: 1px solid #E2E8F0; }
-                        .footer { margin-top: 30px; font-size: 10px; color: #64748B; text-align: center; }
-                    </style>
-                </head>
-                <body>
-                    <h1>ACTA CERTIFICADA DE VOTACIÓN DE ASAMBLEA</h1>
-                    <div class="sub">${nombreCondo} • Estado: ${v.estado} • Emitido el ${new Date().toLocaleString()}</div>
-                    <div class="box">
-                        <b>Asunto:</b> ${v.titulo}<br/>
-                        ${v.descripcion ? `<b>Detalle:</b> ${v.descripcion}<br/>` : ''}
-                        <b>Quórum registrado:</b> ${v.totalVotos} de ${v.totalUnidades} apartamentos (${v.totalUnidades > 0 ? Math.round((v.totalVotos / v.totalUnidades) * 100) : 0}%)<br/>
-                        <b>Requisito solvencia:</b> ${v.soloAlDia ? 'Solo apartamentos al día' : 'Todos los propietarios'}
-                    </div>
-                    <h3>Resultados Consolidados</h3>
-                    <table>
-                        <thead><tr><th>Opción</th><th style="text-align:center;">Votos</th><th style="text-align:right;">Porcentaje</th></tr></thead>
-                        <tbody>${filasResultados}</tbody>
-                    </table>
-                    ${
+        return `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<title>${escapeHtml(nombreDoc)}</title>
+<style>
+    * { box-sizing: border-box; }
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        color: #0F172A;
+        background: #FFFFFF;
+        margin: 0;
+        padding: 24px;
+        font-size: 12px;
+        line-height: 1.45;
+    }
+    .doc-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        border-bottom: 3px solid #1E1B4B;
+        padding-bottom: 14px;
+        margin-bottom: 18px;
+        gap: 16px;
+    }
+    .doc-brand { font-size: 11px; font-weight: 800; letter-spacing: 1px; color: #4F46E5; text-transform: uppercase; }
+    .doc-title { font-size: 21px; font-weight: 900; margin: 4px 0 4px 0; color: #0F172A; }
+    .doc-sub { font-size: 12px; color: #475569; margin: 0; }
+    .doc-meta-box {
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-radius: 10px;
+        padding: 10px 14px;
+        min-width: 230px;
+        font-size: 11px;
+    }
+    .doc-meta-box div { margin-bottom: 3px; }
+    .kpi-grid {
+        display: flex;
+        gap: 10px;
+        margin-bottom: 18px;
+        flex-wrap: wrap;
+    }
+    .kpi {
+        flex: 1;
+        min-width: 130px;
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-top: 3px solid #4F46E5;
+        border-radius: 10px;
+        padding: 10px 12px;
+    }
+    .kpi.total { border-top-color: #059669; background: #ECFDF5; }
+    .kpi.extra { border-top-color: #0F766E; }
+    .kpi.warn { border-top-color: #D97706; }
+    .kpi-lbl { font-size: 10px; font-weight: 800; color: #64748B; text-transform: uppercase; }
+    .kpi-val { font-size: 14px; font-weight: 900; color: #0F172A; margin-top: 3px; }
+    .asunto-box {
+        background: #F8FAFC;
+        border: 1px solid #CBD5E1;
+        border-left: 4px solid #1E1B4B;
+        border-radius: 10px;
+        padding: 12px 16px;
+        margin-bottom: 18px;
+    }
+    .asunto-title { font-size: 15px; font-weight: 900; color: #0F172A; margin: 0 0 4px 0; }
+    .asunto-desc { font-size: 12px; color: #475569; margin: 0; }
+    .owner-banner {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        background: #1E1B4B;
+        color: #FFFFFF;
+        padding: 11px 16px;
+        border-radius: 10px;
+        margin-bottom: 10px;
+        break-after: avoid;
+        page-break-after: avoid;
+    }
+    .owner-banner h2 { margin: 0; font-size: 14px; font-weight: 800; }
+    .owner-banner p { margin: 2px 0 0 0; font-size: 11px; color: #CBD5E1; }
+    .owner-total { font-size: 14px; font-weight: 900; color: #6EE7B7; white-space: nowrap; }
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-bottom: 18px;
+        font-size: 11.5px;
+    }
+    th {
+        background: #F1F5F9;
+        color: #334155;
+        text-align: left;
+        padding: 8px;
+        font-weight: 800;
+        border-bottom: 2px solid #CBD5E1;
+    }
+    td {
+        padding: 8px;
+        border-bottom: 1px solid #E2E8F0;
+        vertical-align: middle;
+    }
+    tr.zebra td { background: #F8FAFC; }
+    td.num { text-align: right; font-weight: 900; color: #059669; white-space: nowrap; }
+    td.num-plain { text-align: center; font-weight: 700; color: #334155; white-space: nowrap; }
+    .bar-wrap { width: 100%; height: 10px; background: #E2E8F0; border-radius: 6px; overflow: hidden; }
+    .bar-fill { height: 100%; background: #0F766E; border-radius: 6px; }
+    .pill {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 6px;
+        font-size: 10px;
+        font-weight: 800;
+    }
+    .pill-mant { background: #E0E7FF; color: #3730A3; }
+    .footer-note {
+        margin-top: 24px;
+        padding-top: 10px;
+        border-top: 1px solid #E2E8F0;
+        text-align: center;
+        color: #64748B;
+        font-size: 10.5px;
+    }
+    @media print {
+        body { padding: 10px; }
+        @page { margin: 12mm; }
+    }
+</style>
+</head>
+<body>
+    <header class="doc-header">
+        <div>
+            <div class="doc-brand">ResiFlow • Asamblea y Gobernanza</div>
+            <h1 class="doc-title">Acta Certificada de Votación</h1>
+            <p class="doc-sub">${escapeHtml(nombreCondo)} • Emitido el ${escapeHtml(fechaHoy)}</p>
+        </div>
+        <div class="doc-meta-box">
+            <div><strong>Acta ID:</strong> #${escapeHtml(v.id)}</div>
+            <div><strong>Estado:</strong> ${escapeHtml(v.estado)}</div>
+            <div><strong>Solvencia:</strong> ${v.soloAlDia ? 'Solo apartamentos al día' : 'Todos los propietarios'}</div>
+            ${v.fechaCierre ? `<div><strong>Cierre:</strong> ${escapeHtml(v.fechaCierre)}</div>` : ''}
+        </div>
+    </header>
+
+    <section class="asunto-box">
+        <div class="asunto-title">${escapeHtml(v.titulo)}</div>
+        ${v.descripcion ? `<p class="asunto-desc">${escapeHtml(v.descripcion)}</p>` : ''}
+    </section>
+
+    <section class="kpi-grid">
+        <div class="kpi total">
+            <div class="kpi-lbl">Quórum Registrado</div>
+            <div class="kpi-val">${v.totalVotos} / ${v.totalUnidades} (${quorumPct}%)</div>
+        </div>
+        <div class="kpi">
+            <div class="kpi-lbl">Opción con Mayoría</div>
+            <div class="kpi-val">${escapeHtml(textoGanadora)}</div>
+        </div>
+        <div class="kpi extra">
+            <div class="kpi-lbl">Opciones Evaluadas</div>
+            <div class="kpi-val">${(v.resultados || []).length} alternativas</div>
+        </div>
+        <div class="kpi warn">
+            <div class="kpi-lbl">Estado del Proceso</div>
+            <div class="kpi-val">${escapeHtml(v.estado)}</div>
+        </div>
+    </section>
+
+    <section>
+        <div class="owner-banner">
+            <div>
+                <h2>Resultados Consolidados</h2>
+                <p>Conteo oficial certificado bajo regla de 1 voto único por apartamento</p>
+            </div>
+            <div class="owner-total">${v.totalVotos} Voto(s)</div>
+        </div>
+
+        <table>
+            <thead>
+                <tr>
+                    <th style="width:36%;">Opción</th>
+                    <th>Distribución Visual</th>
+                    <th style="width:76px;text-align:center;">Votos</th>
+                    <th style="width:86px;text-align:right;">Porcentaje</th>
+                </tr>
+            </thead>
+            <tbody>${filasResultados}</tbody>
+        </table>
+    </section>
+
+    ${
             filasNominales
-                ? `<h3>Detalle Nominal de Votos por Apartamento</h3>
-                               <table>
-                                   <thead><tr><th>Apto</th><th>Propietario</th><th>Opción Elegida</th><th>Fecha / Hora</th></tr></thead>
-                                   <tbody>${filasNominales}</tbody>
-                               </table>`
+                ? `
+    <section>
+        <div class="owner-banner">
+            <div>
+                <h2>Detalle Nominal por Apartamento</h2>
+                <p>Registro auditable de votos emitidos con fecha y hora</p>
+            </div>
+            <div class="owner-total">${(v.detalleVotos || []).length} Registro(s)</div>
+        </div>
+
+        <table>
+            <thead>
+                <tr>
+                    <th style="width:80px;">Apto</th>
+                    <th>Propietario</th>
+                    <th style="width:28%;">Opción Elegida</th>
+                    <th style="width:130px;">Fecha / Hora</th>
+                </tr>
+            </thead>
+            <tbody>${filasNominales}</tbody>
+        </table>
+    </section>`
                 : ''
         }
-                    <div class="footer">Documento generado digitalmente por ResiFlow • 1 voto único certificado por unidad.</div>
-                </body>
-            </html>
-        `;
 
-        if (Platform.OS === 'web' && typeof window !== 'undefined') {
-            const win = window.open('', '_blank');
-            if (win) {
-                win.document.write(html + '<script>window.onload = () => window.print();</script>');
-                win.document.close();
+    <footer class="footer-note">
+        Documento generado digitalmente por ResiFlow • 1 voto único certificado por unidad • ${escapeHtml(nombreCondo)}
+    </footer>
+</body>
+</html>`;
+    };
+
+    const ejecutarExportacionActaPdf = async (modo: ModoExportacionPdf = 'GUARDAR') => {
+        if (!actaExportando) return;
+        const nombreElegido = sanitizarNombrePdf(
+            actaNombreArchivo.trim() || generarNombreSugeridoActa(actaExportando),
+            `Acta_Asamblea_${actaExportando.id}`
+        );
+
+        setGenerandoActaPdf(true);
+        try {
+            const html = construirHtmlActaPdf(actaExportando, nombreElegido, actaIncluirNominal);
+            const resultado = await exportarHtmlAPdf(html, nombreElegido, modo);
+
+            if (resultado.cancelado) {
+                ResiAlert.toast(resultado.mensaje || 'Guardado cancelado', 'INFO');
+                return;
             }
-        } else {
-            try {
-                const {uri} = await Print.printToFileAsync({html});
-                if (await Sharing.isAvailableAsync()) {
-                    await Sharing.shareAsync(uri, {
-                        mimeType: 'application/pdf',
-                        dialogTitle: `Acta - ${v.titulo}`,
-                    });
-                }
-            } catch (e) {
-                ResiAlert.error('Error', 'No se pudo generar el PDF del acta.');
+            if (!resultado.ok) {
+                ResiAlert.warning('Atención', resultado.mensaje || 'No se pudo completar la exportación.');
+                return;
             }
+
+            setActaExportando(null);
+            if (Platform.OS === 'android' && modo === 'GUARDAR') {
+                ResiAlert.success(
+                    'Acta PDF Guardada',
+                    `El archivo "${resultado.nombreFinal}" se guardó en la carpeta que seleccionaste.`
+                );
+            } else {
+                ResiAlert.toast(resultado.mensaje || `Acta "${resultado.nombreFinal}" lista`, 'SUCCESS');
+            }
+        } catch (e) {
+            console.error('Error exportando Acta PDF:', e);
+            ResiAlert.error('Error al Exportar PDF', 'No se pudo guardar el acta en PDF. Verifica los permisos e intenta nuevamente.');
+        } finally {
+            setGenerandoActaPdf(false);
         }
     };
 
@@ -876,7 +1120,7 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
 
     return (
         <ScrollView
-            style={[styles.container, {backgroundColor: colors.bg}]}
+            style={[styles.container, { backgroundColor: colors.bg }]}
             contentContainerStyle={styles.content}
             refreshControl={
                 <RefreshControl
@@ -891,9 +1135,9 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
             {!ocultarCabecera && (
                 <>
                     <View style={styles.headerRow}>
-                        <View style={{flex: 1}}>
-                            <Text style={[styles.pageTitle, {color: colors.text}]}>Comunidad & Servicios</Text>
-                            <Text style={[styles.pageSub, {color: colors.subText}]}>
+                        <View style={{ flex: 1 }}>
+                            <Text style={[styles.pageTitle, { color: colors.text }]}>Comunidad & Servicios</Text>
+                            <Text style={[styles.pageSub, { color: colors.subText }]}>
                                 Paquetería con PIN, votaciones de asamblea, documentos oficiales y emergencias
                             </Text>
                         </View>
@@ -903,19 +1147,17 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                     <ScrollView
                         horizontal
                         showsHorizontalScrollIndicator={false}
-                        contentContainerStyle={{gap: 8, paddingBottom: 4}}
-                        style={{maxHeight: 48}}
+                        contentContainerStyle={{ gap: 8, paddingBottom: 4 }}
+                        style={{ maxHeight: 48 }}
                     >
                         {([
-                            {id: 'PAQUETES', label: `Paquetes (${paquetesEnRecepcion})`, icon: 'package'},
-                            {id: 'VOTACIONES', label: `Asamblea (${votacionesActivas})`, icon: 'check-square'},
-                            {id: 'DOCUMENTOS', label: `Documentos (${documentos.length})`, icon: 'folder'},
-                            {id: 'EMERGENCIAS', label: 'Emergencias', icon: 'phone-call'},
-                            ...(esAdmin ? [{
-                                id: 'PORTERIA',
-                                label: `Portería (${vigilantes.length})`,
-                                icon: 'shield'
-                            }] : []),
+                            { id: 'PAQUETES', label: `Paquetes (${paquetesEnRecepcion})`, icon: 'package' },
+                            { id: 'VOTACIONES', label: `Asamblea (${votacionesActivas})`, icon: 'check-square' },
+                            { id: 'DOCUMENTOS', label: `Documentos (${documentos.length})`, icon: 'folder' },
+                            { id: 'EMERGENCIAS', label: 'Emergencias', icon: 'phone-call' },
+                            ...(esAdmin
+                                ? [{ id: 'PORTERIA', label: `Portería (${vigilantes.length})`, icon: 'shield' }]
+                                : []),
                         ] as const).map((t) => {
                             const activo = tab === t.id;
                             return (
@@ -923,14 +1165,13 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                                     key={t.id}
                                     style={[
                                         styles.tabChip,
-                                        {backgroundColor: colors.card, borderColor: colors.border},
-                                        activo && {backgroundColor: colors.primary, borderColor: colors.primary},
+                                        { backgroundColor: colors.card, borderColor: colors.border },
+                                        activo && { backgroundColor: colors.primary, borderColor: colors.primary },
                                     ]}
                                     onPress={() => setTab(t.id as any)}
                                 >
-                                    <Feather name={t.icon as any} size={14}
-                                             color={activo ? '#FFFFFF' : colors.subText}/>
-                                    <Text style={[styles.tabChipTxt, {color: activo ? '#FFFFFF' : colors.text}]}>
+                                    <Feather name={t.icon as any} size={14} color={activo ? '#FFFFFF' : colors.subText} />
+                                    <Text style={[styles.tabChipTxt, { color: activo ? '#FFFFFF' : colors.text }]}>
                                         {t.label}
                                     </Text>
                                 </TouchableOpacity>
@@ -941,31 +1182,28 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
             )}
 
             {cargando ? (
-                <ActivityIndicator size="large" color={colors.primary} style={{marginTop: 40}}/>
+                <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 40 }} />
             ) : (
                 <>
                     {/* ============================================================= */}
                     {/* TAB 1: PAQUETERÍA                                             */}
                     {/* ============================================================= */}
                     {tab === 'PAQUETES' && (
-                        <View style={{gap: 14}}>
+                        <View style={{ gap: 14 }}>
                             {esAdmin && (
                                 <TouchableOpacity
-                                    style={[styles.topActionBtn, {backgroundColor: '#0F766E'}]}
+                                    style={[styles.topActionBtn, { backgroundColor: '#0F766E' }]}
                                     onPress={() => setModalPaqVisible(true)}
                                 >
-                                    <Feather name="package" size={16} color="#FFFFFF"/>
+                                    <Feather name="package" size={16} color="#FFFFFF" />
                                     <Text style={styles.topActionBtnTxt}>+ Registrar Paquete en Recepción</Text>
                                 </TouchableOpacity>
                             )}
 
                             {paquetes.length === 0 ? (
-                                <View style={[styles.emptyCard, {
-                                    backgroundColor: colors.card,
-                                    borderColor: colors.border
-                                }]}>
-                                    <Feather name="package" size={32} color={colors.subText}/>
-                                    <Text style={{color: colors.subText, fontWeight: '700', marginTop: 8}}>
+                                <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                                    <Feather name="package" size={32} color={colors.subText} />
+                                    <Text style={{ color: colors.subText, fontWeight: '700', marginTop: 8 }}>
                                         No hay paquetes registrados todavía.
                                     </Text>
                                 </View>
@@ -984,38 +1222,36 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                                                 },
                                             ]}
                                         >
-                                            <View style={{flexDirection: 'row', gap: 12, alignItems: 'flex-start'}}>
+                                            <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
                                                 {fotoUrl ? (
                                                     <TouchableOpacity onPress={() => setVisorImagenUrl(fotoUrl)}>
                                                         <Image
-                                                            source={{uri: fotoUrl}}
-                                                            style={{width: 64, height: 64, borderRadius: 12}}
+                                                            source={{ uri: fotoUrl }}
+                                                            style={{ width: 64, height: 64, borderRadius: 12 }}
                                                         />
                                                     </TouchableOpacity>
                                                 ) : (
-                                                    <View style={[styles.iconSquare, {backgroundColor: '#0F766E20'}]}>
-                                                        <Feather name="package" size={24} color="#0F766E"/>
+                                                    <View style={[styles.iconSquare, { backgroundColor: '#0F766E20' }]}>
+                                                        <Feather name="package" size={24} color="#0F766E" />
                                                     </View>
                                                 )}
 
-                                                <View style={{flex: 1}}>
-                                                    <View style={{
-                                                        flexDirection: 'row',
-                                                        justifyContent: 'space-between',
-                                                        alignItems: 'center',
-                                                        gap: 6
-                                                    }}>
-                                                        <Text style={{
-                                                            fontSize: 15,
-                                                            fontWeight: '800',
-                                                            color: colors.text
-                                                        }}>
+                                                <View style={{ flex: 1 }}>
+                                                    <View
+                                                        style={{
+                                                            flexDirection: 'row',
+                                                            justifyContent: 'space-between',
+                                                            alignItems: 'center',
+                                                            gap: 6,
+                                                        }}
+                                                    >
+                                                        <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
                                                             {p.courier} • Apto {p.apto}
                                                         </Text>
                                                         <View
                                                             style={[
                                                                 styles.badge,
-                                                                {backgroundColor: enRecepcion ? colors.warningBg : colors.successBg},
+                                                                { backgroundColor: enRecepcion ? colors.warningBg : colors.successBg },
                                                             ]}
                                                         >
                                                             <Text
@@ -1031,59 +1267,46 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                                                     </View>
 
                                                     {p.descripcion ? (
-                                                        <Text
-                                                            style={{fontSize: 12, color: colors.subText, marginTop: 3}}>
+                                                        <Text style={{ fontSize: 12, color: colors.subText, marginTop: 3 }}>
                                                             {p.descripcion}
                                                         </Text>
                                                     ) : null}
-                                                    <Text style={{fontSize: 11, color: colors.subText, marginTop: 3}}>
+                                                    <Text style={{ fontSize: 11, color: colors.subText, marginTop: 3 }}>
                                                         Recibido: {formatearFecha(p.fechaRecepcion)}
                                                     </Text>
 
                                                     {enRecepcion && p.pinRetiro && (
-                                                        <View
-                                                            style={[styles.pinBanner, {backgroundColor: colors.primarySoft}]}>
-                                                            <Feather name="key" size={14} color={colors.primary}/>
-                                                            <Text style={{
-                                                                fontSize: 12,
-                                                                fontWeight: '700',
-                                                                color: colors.primary
-                                                            }}>
+                                                        <View style={[styles.pinBanner, { backgroundColor: colors.primarySoft }]}>
+                                                            <Feather name="key" size={14} color={colors.primary} />
+                                                            <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary }}>
                                                                 PIN de Retiro:
                                                             </Text>
-                                                            <Text style={{
-                                                                fontSize: 18,
-                                                                fontWeight: '900',
-                                                                color: colors.primary,
-                                                                letterSpacing: 3
-                                                            }}>
+                                                            <Text
+                                                                style={{
+                                                                    fontSize: 18,
+                                                                    fontWeight: '900',
+                                                                    color: colors.primary,
+                                                                    letterSpacing: 3,
+                                                                }}
+                                                            >
                                                                 {p.pinRetiro}
                                                             </Text>
                                                         </View>
                                                     )}
 
                                                     {!enRecepcion && (
-                                                        <Text style={{
-                                                            fontSize: 11,
-                                                            color: colors.success,
-                                                            fontWeight: '700',
-                                                            marginTop: 4
-                                                        }}>
-                                                            ✓ Retirado
-                                                            por: {p.retiradoPor} ({formatearFecha(p.fechaEntrega)})
+                                                        <Text style={{ fontSize: 11, color: colors.success, fontWeight: '700', marginTop: 4 }}>
+                                                            ✓ Retirado por: {p.retiradoPor} ({formatearFecha(p.fechaEntrega)})
                                                         </Text>
                                                     )}
                                                 </View>
                                             </View>
 
                                             {esAdmin && (
-                                                <View style={[styles.cardActions, {borderTopColor: colors.inputBg}]}>
+                                                <View style={[styles.cardActions, { borderTopColor: colors.inputBg }]}>
                                                     {enRecepcion && (
                                                         <TouchableOpacity
-                                                            style={[styles.smallBtn, {
-                                                                flex: 1,
-                                                                backgroundColor: '#0F766E'
-                                                            }]}
+                                                            style={[styles.smallBtn, { flex: 1, backgroundColor: '#0F766E' }]}
                                                             onPress={() => {
                                                                 setPaqEntregando(p);
                                                                 setPinEntrega('');
@@ -1091,15 +1314,15 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                                                                 setSinPinEntrega(false);
                                                             }}
                                                         >
-                                                            <Feather name="check-circle" size={14} color="#FFFFFF"/>
+                                                            <Feather name="check-circle" size={14} color="#FFFFFF" />
                                                             <Text style={styles.smallBtnTxt}>Marcar Entregado</Text>
                                                         </TouchableOpacity>
                                                     )}
                                                     <TouchableOpacity
-                                                        style={[styles.smallBtn, {backgroundColor: colors.dangerBg}]}
+                                                        style={[styles.smallBtn, { backgroundColor: colors.dangerBg }]}
                                                         onPress={() => eliminarPaquete(p)}
                                                     >
-                                                        <Feather name="trash-2" size={14} color={colors.danger}/>
+                                                        <Feather name="trash-2" size={14} color={colors.danger} />
                                                     </TouchableOpacity>
                                                 </View>
                                             )}
@@ -1114,34 +1337,30 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                     {/* TAB 2: VOTACIONES DE ASAMBLEA                                 */}
                     {/* ============================================================= */}
                     {tab === 'VOTACIONES' && (
-                        <View style={{gap: 14}}>
+                        <View style={{ gap: 14 }}>
                             {esAdmin && (
                                 <TouchableOpacity
-                                    style={[styles.topActionBtn, {backgroundColor: colors.primary}]}
+                                    style={[styles.topActionBtn, { backgroundColor: colors.primary }]}
                                     onPress={() => setModalVotVisible(true)}
                                 >
-                                    <Feather name="plus-circle" size={16} color="#FFFFFF"/>
+                                    <Feather name="plus-circle" size={16} color="#FFFFFF" />
                                     <Text style={styles.topActionBtnTxt}>+ Nueva Votación de Asamblea</Text>
                                 </TouchableOpacity>
                             )}
 
                             {esInquilino && (
-                                <View style={[styles.infoPill, {backgroundColor: colors.primarySoft}]}>
-                                    <Feather name="info" size={15} color={colors.primary}/>
-                                    <Text style={{fontSize: 12, fontWeight: '700', color: colors.primary, flex: 1}}>
-                                        Puedes consultar las decisiones de la comunidad; el voto oficial está reservado
-                                        a propietarios (1 voto por apartamento).
+                                <View style={[styles.infoPill, { backgroundColor: colors.primarySoft }]}>
+                                    <Feather name="info" size={15} color={colors.primary} />
+                                    <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary, flex: 1 }}>
+                                        Puedes consultar las decisiones de la comunidad; el voto oficial está reservado a propietarios (1 voto por apartamento).
                                     </Text>
                                 </View>
                             )}
 
                             {votaciones.length === 0 ? (
-                                <View style={[styles.emptyCard, {
-                                    backgroundColor: colors.card,
-                                    borderColor: colors.border
-                                }]}>
-                                    <Feather name="check-square" size={32} color={colors.subText}/>
-                                    <Text style={{color: colors.subText, fontWeight: '700', marginTop: 8}}>
+                                <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                                    <Feather name="check-square" size={32} color={colors.subText} />
+                                    <Text style={{ color: colors.subText, fontWeight: '700', marginTop: 8 }}>
                                         No hay votaciones de asamblea creadas todavía.
                                     </Text>
                                 </View>
@@ -1154,62 +1373,46 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                                     return (
                                         <View
                                             key={v.id}
-                                            style={[styles.card, {
-                                                backgroundColor: colors.card,
-                                                borderColor: colors.border
-                                            }]}
+                                            style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}
                                         >
-                                            <View style={{
-                                                flexDirection: 'row',
-                                                justifyContent: 'space-between',
-                                                alignItems: 'flex-start',
-                                                gap: 8
-                                            }}>
-                                                <View style={{flex: 1}}>
-                                                    <View style={{
-                                                        flexDirection: 'row',
-                                                        flexWrap: 'wrap',
-                                                        gap: 6,
-                                                        marginBottom: 4
-                                                    }}>
-                                                        <View
-                                                            style={[styles.badge, {backgroundColor: activa ? colors.successBg : colors.inputBg}]}>
-                                                            <Text style={{
-                                                                fontSize: 10,
-                                                                fontWeight: '800',
-                                                                color: activa ? colors.success : colors.subText
-                                                            }}>
+                                            <View
+                                                style={{
+                                                    flexDirection: 'row',
+                                                    justifyContent: 'space-between',
+                                                    alignItems: 'flex-start',
+                                                    gap: 8,
+                                                }}
+                                            >
+                                                <View style={{ flex: 1 }}>
+                                                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 4 }}>
+                                                        <View style={[styles.badge, { backgroundColor: activa ? colors.successBg : colors.inputBg }]}>
+                                                            <Text
+                                                                style={{
+                                                                    fontSize: 10,
+                                                                    fontWeight: '800',
+                                                                    color: activa ? colors.success : colors.subText,
+                                                                }}
+                                                            >
                                                                 {activa ? '● ACTIVA' : 'CERRADA'}
                                                             </Text>
                                                         </View>
                                                         {v.soloAlDia && (
-                                                            <View
-                                                                style={[styles.badge, {backgroundColor: colors.warningBg}]}>
-                                                                <Text style={{
-                                                                    fontSize: 10,
-                                                                    fontWeight: '800',
-                                                                    color: colors.warning
-                                                                }}>
+                                                            <View style={[styles.badge, { backgroundColor: colors.warningBg }]}>
+                                                                <Text style={{ fontSize: 10, fontWeight: '800', color: colors.warning }}>
                                                                     SOLO AL DÍA
                                                                 </Text>
                                                             </View>
                                                         )}
                                                     </View>
-                                                    <Text style={{fontSize: 16, fontWeight: '800', color: colors.text}}>
+                                                    <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text }}>
                                                         {v.titulo}
                                                     </Text>
                                                     {v.descripcion ? (
-                                                        <Text
-                                                            style={{fontSize: 12, color: colors.subText, marginTop: 3}}>
+                                                        <Text style={{ fontSize: 12, color: colors.subText, marginTop: 3 }}>
                                                             {v.descripcion}
                                                         </Text>
                                                     ) : null}
-                                                    <Text style={{
-                                                        fontSize: 11,
-                                                        color: colors.subText,
-                                                        marginTop: 4,
-                                                        fontWeight: '700'
-                                                    }}>
+                                                    <Text style={{ fontSize: 11, color: colors.subText, marginTop: 4, fontWeight: '700' }}>
                                                         Participación: {v.totalVotos} de {v.totalUnidades} apartamentos
                                                         {v.fechaCierre ? ` • Cierre: ${v.fechaCierre}` : ''}
                                                     </Text>
@@ -1217,7 +1420,7 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                                             </View>
 
                                             {/* OPCIONES CON BARRA DE RESULTADOS EN VIVO */}
-                                            <View style={{gap: 8, marginTop: 14}}>
+                                            <View style={{ gap: 8, marginTop: 14 }}>
                                                 {v.resultados.map((res) => {
                                                     const esMiEleccion = v.miVoto && v.miVoto.toLowerCase() === res.opcion.toLowerCase();
                                                     return (
@@ -1234,28 +1437,15 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                                                                 },
                                                             ]}
                                                         >
-                                                            <View style={{
-                                                                flexDirection: 'row',
-                                                                justifyContent: 'space-between',
-                                                                marginBottom: 6
-                                                            }}>
-                                                                <Text style={{
-                                                                    fontSize: 13,
-                                                                    fontWeight: '800',
-                                                                    color: colors.text
-                                                                }}>
+                                                            <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
+                                                                <Text style={{ fontSize: 13, fontWeight: '800', color: colors.text }}>
                                                                     {esMiEleccion ? '✓ ' : ''}{res.opcion}
                                                                 </Text>
-                                                                <Text style={{
-                                                                    fontSize: 12,
-                                                                    fontWeight: '800',
-                                                                    color: colors.primary
-                                                                }}>
+                                                                <Text style={{ fontSize: 12, fontWeight: '800', color: colors.primary }}>
                                                                     {res.porcentaje}% ({res.votos})
                                                                 </Text>
                                                             </View>
-                                                            <View
-                                                                style={[styles.barTrack, {backgroundColor: colors.card}]}>
+                                                            <View style={[styles.barTrack, { backgroundColor: colors.card }]}>
                                                                 <View
                                                                     style={[
                                                                         styles.barFill,
@@ -1267,12 +1457,7 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                                                                 />
                                                             </View>
                                                             {puedeVotar && (
-                                                                <Text style={{
-                                                                    fontSize: 10,
-                                                                    fontWeight: '700',
-                                                                    color: colors.primary,
-                                                                    marginTop: 4
-                                                                }}>
+                                                                <Text style={{ fontSize: 10, fontWeight: '700', color: colors.primary, marginTop: 4 }}>
                                                                     Toca para votar por esta opción
                                                                 </Text>
                                                             )}
@@ -1282,50 +1467,38 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                                             </View>
 
                                             {v.yaVoto && (
-                                                <Text style={{
-                                                    fontSize: 11,
-                                                    fontWeight: '800',
-                                                    color: colors.success,
-                                                    marginTop: 10
-                                                }}>
+                                                <Text style={{ fontSize: 11, fontWeight: '800', color: colors.success, marginTop: 10 }}>
                                                     ✓ Tu apartamento ya emitió su voto: "{v.miVoto}"
                                                 </Text>
                                             )}
 
                                             {/* ACCIONES DE ACTA Y GESTIÓN */}
-                                            <View style={[styles.cardActions, {borderTopColor: colors.inputBg}]}>
+                                            <View style={[styles.cardActions, { borderTopColor: colors.inputBg }]}>
                                                 <TouchableOpacity
-                                                    style={[styles.smallBtn, {
-                                                        flex: 1,
-                                                        backgroundColor: colors.primarySoft
-                                                    }]}
-                                                    onPress={() => void exportarActaPDF(v)}
+                                                    style={[styles.smallBtn, { flex: 1, backgroundColor: colors.primarySoft }]}
+                                                    onPress={() => abrirModalExportarActa(v)}
                                                 >
-                                                    <Feather name="download" size={14} color={colors.primary}/>
-                                                    <Text style={[styles.smallBtnTxt, {color: colors.primary}]}>Acta
-                                                        PDF</Text>
+                                                    <Feather name="download" size={14} color={colors.primary} />
+                                                    <Text style={[styles.smallBtnTxt, { color: colors.primary }]}>Acta PDF</Text>
                                                 </TouchableOpacity>
 
                                                 {esAdmin && (
                                                     <>
                                                         <TouchableOpacity
-                                                            style={[styles.smallBtn, {backgroundColor: colors.inputBg}]}
+                                                            style={[styles.smallBtn, { backgroundColor: colors.inputBg }]}
                                                             onPress={() => setVotacionExpandidaId(expandida ? null : v.id)}
                                                         >
-                                                            <Feather name={expandida ? 'chevron-up' : 'list'} size={14}
-                                                                     color={colors.text}/>
-                                                            <Text
-                                                                style={[styles.smallBtnTxt, {color: colors.text}]}>Votos</Text>
+                                                            <Feather name={expandida ? 'chevron-up' : 'list'} size={14} color={colors.text} />
+                                                            <Text style={[styles.smallBtnTxt, { color: colors.text }]}>Votos</Text>
                                                         </TouchableOpacity>
 
                                                         {activa && (
                                                             <TouchableOpacity
-                                                                style={[styles.smallBtn, {backgroundColor: colors.dangerBg}]}
+                                                                style={[styles.smallBtn, { backgroundColor: colors.dangerBg }]}
                                                                 onPress={() => cerrarVotacion(v)}
                                                             >
-                                                                <Feather name="lock" size={14} color={colors.danger}/>
-                                                                <Text
-                                                                    style={[styles.smallBtnTxt, {color: colors.danger}]}>Cerrar</Text>
+                                                                <Feather name="lock" size={14} color={colors.danger} />
+                                                                <Text style={[styles.smallBtnTxt, { color: colors.danger }]}>Cerrar</Text>
                                                             </TouchableOpacity>
                                                         )}
                                                     </>
@@ -1333,34 +1506,18 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                                             </View>
 
                                             {esAdmin && expandida && (
-                                                <View style={[styles.nominalBox, {
-                                                    backgroundColor: colors.inputBg,
-                                                    borderColor: colors.border
-                                                }]}>
+                                                <View style={[styles.nominalBox, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
                                                     {v.detalleVotos.length === 0 ? (
-                                                        <Text style={{
-                                                            fontSize: 12,
-                                                            color: colors.subText,
-                                                            paddingVertical: 8
-                                                        }}>
+                                                        <Text style={{ fontSize: 12, color: colors.subText, paddingVertical: 8 }}>
                                                             Aún no se han emitido votos.
                                                         </Text>
                                                     ) : (
                                                         v.detalleVotos.map((dv) => (
-                                                            <View key={dv.id}
-                                                                  style={[styles.nominalRow, {borderBottomColor: colors.border}]}>
-                                                                <Text style={{
-                                                                    fontSize: 12,
-                                                                    fontWeight: '800',
-                                                                    color: colors.text
-                                                                }}>
+                                                            <View key={dv.id} style={[styles.nominalRow, { borderBottomColor: colors.border }]}>
+                                                                <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text }}>
                                                                     Apto {dv.apto} ({dv.nombreVotante})
                                                                 </Text>
-                                                                <Text style={{
-                                                                    fontSize: 12,
-                                                                    fontWeight: '700',
-                                                                    color: colors.primary
-                                                                }}>
+                                                                <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary }}>
                                                                     {dv.opcionElegida}
                                                                 </Text>
                                                             </View>
@@ -1379,36 +1536,35 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                     {/* TAB 3: BIBLIOTECA DE DOCUMENTOS                               */}
                     {/* ============================================================= */}
                     {tab === 'DOCUMENTOS' && (
-                        <View style={{gap: 14}}>
+                        <View style={{ gap: 14 }}>
                             {esAdmin && (
                                 <TouchableOpacity
-                                    style={[styles.topActionBtn, {backgroundColor: colors.primary}]}
+                                    style={[styles.topActionBtn, { backgroundColor: colors.primary }]}
                                     onPress={() => setModalDocVisible(true)}
                                 >
-                                    <Feather name="upload" size={16} color="#FFFFFF"/>
+                                    <Feather name="upload" size={16} color="#FFFFFF" />
                                     <Text style={styles.topActionBtnTxt}>+ Subir Documento (PDF / Imagen)</Text>
                                 </TouchableOpacity>
                             )}
 
-                            <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
                                 {['TODOS', ...CATEGORIAS_DOC].map((cat) => (
                                     <TouchableOpacity
                                         key={cat}
                                         style={[
                                             styles.filterPill,
-                                            {backgroundColor: colors.card, borderColor: colors.border},
-                                            filtroCatDoc === cat && {
-                                                backgroundColor: colors.text,
-                                                borderColor: colors.text
-                                            },
+                                            { backgroundColor: colors.card, borderColor: colors.border },
+                                            filtroCatDoc === cat && { backgroundColor: colors.text, borderColor: colors.text },
                                         ]}
                                         onPress={() => setFiltroCatDoc(cat)}
                                     >
-                                        <Text style={{
-                                            fontSize: 11,
-                                            fontWeight: '800',
-                                            color: filtroCatDoc === cat ? colors.bg : colors.subText
-                                        }}>
+                                        <Text
+                                            style={{
+                                                fontSize: 11,
+                                                fontWeight: '800',
+                                                color: filtroCatDoc === cat ? colors.bg : colors.subText,
+                                            }}
+                                        >
                                             {cat}
                                         </Text>
                                     </TouchableOpacity>
@@ -1416,63 +1572,54 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                             </View>
 
                             {docsFiltrados.length === 0 ? (
-                                <View style={[styles.emptyCard, {
-                                    backgroundColor: colors.card,
-                                    borderColor: colors.border
-                                }]}>
-                                    <Feather name="folder" size={32} color={colors.subText}/>
-                                    <Text style={{color: colors.subText, fontWeight: '700', marginTop: 8}}>
+                                <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                                    <Feather name="folder" size={32} color={colors.subText} />
+                                    <Text style={{ color: colors.subText, fontWeight: '700', marginTop: 8 }}>
                                         No hay documentos publicados en esta categoría.
                                     </Text>
                                 </View>
                             ) : (
                                 docsFiltrados.map((d) => (
-                                    <View key={d.id} style={[styles.card, {
-                                        backgroundColor: colors.card,
-                                        borderColor: colors.border
-                                    }]}>
-                                        <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}>
-                                            <View style={[styles.iconSquare, {backgroundColor: colors.primarySoft}]}>
+                                    <View key={d.id} style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                                            <View style={[styles.iconSquare, { backgroundColor: colors.primarySoft }]}>
                                                 <Feather
                                                     name={d.tipoArchivo === 'IMG' ? 'image' : 'file-text'}
                                                     size={22}
                                                     color={colors.primary}
                                                 />
                                             </View>
-                                            <View style={{flex: 1}}>
-                                                <Text style={{fontSize: 10, fontWeight: '800', color: colors.primary}}>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={{ fontSize: 10, fontWeight: '800', color: colors.primary }}>
                                                     {d.categoria} • {d.tipoArchivo}
                                                 </Text>
-                                                <Text style={{fontSize: 15, fontWeight: '800', color: colors.text}}>
+                                                <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text }}>
                                                     {d.titulo}
                                                 </Text>
                                                 {d.descripcion ? (
-                                                    <Text style={{fontSize: 12, color: colors.subText, marginTop: 2}}>
+                                                    <Text style={{ fontSize: 12, color: colors.subText, marginTop: 2 }}>
                                                         {d.descripcion}
                                                     </Text>
                                                 ) : null}
                                             </View>
                                         </View>
 
-                                        <View style={[styles.cardActions, {borderTopColor: colors.inputBg}]}>
+                                        <View style={[styles.cardActions, { borderTopColor: colors.inputBg }]}>
                                             <TouchableOpacity
-                                                style={[styles.smallBtn, {
-                                                    flex: 1,
-                                                    backgroundColor: colors.primarySoft
-                                                }]}
+                                                style={[styles.smallBtn, { flex: 1, backgroundColor: colors.primarySoft }]}
                                                 onPress={() => void abrirDocumento(d)}
                                             >
-                                                <Feather name="external-link" size={14} color={colors.primary}/>
-                                                <Text style={[styles.smallBtnTxt, {color: colors.primary}]}>
+                                                <Feather name="external-link" size={14} color={colors.primary} />
+                                                <Text style={[styles.smallBtnTxt, { color: colors.primary }]}>
                                                     Abrir / Descargar
                                                 </Text>
                                             </TouchableOpacity>
                                             {esAdmin && (
                                                 <TouchableOpacity
-                                                    style={[styles.smallBtn, {backgroundColor: colors.dangerBg}]}
+                                                    style={[styles.smallBtn, { backgroundColor: colors.dangerBg }]}
                                                     onPress={() => eliminarDocumento(d)}
                                                 >
-                                                    <Feather name="trash-2" size={14} color={colors.danger}/>
+                                                    <Feather name="trash-2" size={14} color={colors.danger} />
                                                 </TouchableOpacity>
                                             )}
                                         </View>
@@ -1486,10 +1633,10 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                     {/* TAB 4: CONTACTOS DE EMERGENCIA                                */}
                     {/* ============================================================= */}
                     {tab === 'EMERGENCIAS' && (
-                        <View style={{gap: 14}}>
+                        <View style={{ gap: 14 }}>
                             {esAdmin && (
                                 <TouchableOpacity
-                                    style={[styles.topActionBtn, {backgroundColor: colors.danger}]}
+                                    style={[styles.topActionBtn, { backgroundColor: colors.danger }]}
                                     onPress={() => {
                                         setEmergEditando(null);
                                         setEmergNombre('');
@@ -1500,83 +1647,57 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                                         setModalEmergVisible(true);
                                     }}
                                 >
-                                    <Feather name="phone-call" size={16} color="#FFFFFF"/>
-                                    <Text style={styles.topActionBtnTxt}>+ Agregar Contacto de Emergencia /
-                                        Técnico</Text>
+                                    <Feather name="phone-call" size={16} color="#FFFFFF" />
+                                    <Text style={styles.topActionBtnTxt}>+ Agregar Contacto de Emergencia / Técnico</Text>
                                 </TouchableOpacity>
                             )}
 
                             {emergencias.length === 0 ? (
-                                <View style={[styles.emptyCard, {
-                                    backgroundColor: colors.card,
-                                    borderColor: colors.border
-                                }]}>
-                                    <Feather name="phone-call" size={32} color={colors.subText}/>
-                                    <Text style={{color: colors.subText, fontWeight: '700', marginTop: 8}}>
+                                <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                                    <Feather name="phone-call" size={32} color={colors.subText} />
+                                    <Text style={{ color: colors.subText, fontWeight: '700', marginTop: 8 }}>
                                         Aún no hay contactos de emergencia registrados.
                                     </Text>
                                 </View>
                             ) : (
                                 emergencias.map((c) => (
-                                    <View key={c.id} style={[styles.card, {
-                                        backgroundColor: colors.card,
-                                        borderColor: colors.border
-                                    }]}>
-                                        <View style={{
-                                            flexDirection: 'row',
-                                            justifyContent: 'space-between',
-                                            alignItems: 'center'
-                                        }}>
-                                            <View style={{flex: 1}}>
-                                                <Text style={{fontSize: 10, fontWeight: '800', color: colors.danger}}>
+                                    <View key={c.id} style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={{ fontSize: 10, fontWeight: '800', color: colors.danger }}>
                                                     {c.rolServicio.toUpperCase()}{c.horario ? ` • ${c.horario}` : ''}
                                                 </Text>
-                                                <Text style={{
-                                                    fontSize: 16,
-                                                    fontWeight: '800',
-                                                    color: colors.text,
-                                                    marginTop: 2
-                                                }}>
+                                                <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text, marginTop: 2 }}>
                                                     {c.nombre}
                                                 </Text>
-                                                <Text style={{
-                                                    fontSize: 13,
-                                                    fontWeight: '700',
-                                                    color: colors.subText,
-                                                    marginTop: 2
-                                                }}>
+                                                <Text style={{ fontSize: 13, fontWeight: '700', color: colors.subText, marginTop: 2 }}>
                                                     {c.telefono}
                                                 </Text>
                                             </View>
                                             {esAdmin && (
                                                 <TouchableOpacity
-                                                    style={[styles.smallBtn, {backgroundColor: colors.dangerBg}]}
+                                                    style={[styles.smallBtn, { backgroundColor: colors.dangerBg }]}
                                                     onPress={() => eliminarEmergencia(c)}
                                                 >
-                                                    <Feather name="trash-2" size={14} color={colors.danger}/>
+                                                    <Feather name="trash-2" size={14} color={colors.danger} />
                                                 </TouchableOpacity>
                                             )}
                                         </View>
 
-                                        <View style={[styles.cardActions, {borderTopColor: colors.inputBg}]}>
+                                        <View style={[styles.cardActions, { borderTopColor: colors.inputBg }]}>
                                             <TouchableOpacity
-                                                style={[styles.smallBtn, {
-                                                    flex: 1,
-                                                    backgroundColor: colors.primarySoft
-                                                }]}
+                                                style={[styles.smallBtn, { flex: 1, backgroundColor: colors.primarySoft }]}
                                                 onPress={() => llamarTelefono(c.telefono)}
                                             >
-                                                <Feather name="phone" size={14} color={colors.primary}/>
-                                                <Text
-                                                    style={[styles.smallBtnTxt, {color: colors.primary}]}>Llamar</Text>
+                                                <Feather name="phone" size={14} color={colors.primary} />
+                                                <Text style={[styles.smallBtnTxt, { color: colors.primary }]}>Llamar</Text>
                                             </TouchableOpacity>
                                             <TouchableOpacity
-                                                style={[styles.smallBtn, {flex: 1, backgroundColor: colors.successBg}]}
+                                                style={[styles.smallBtn, { flex: 1, backgroundColor: colors.successBg }]}
                                                 onPress={() => abrirWhatsAppContacto(c.whatsapp || c.telefono, c.nombre)}
                                             >
-                                                <Feather name="message-circle" size={14} color={colors.success}/>
-                                                <Text
-                                                    style={[styles.smallBtnTxt, {color: colors.success}]}>WhatsApp</Text>
+                                                <Feather name="message-circle" size={14} color={colors.success} />
+                                                <Text style={[styles.smallBtnTxt, { color: colors.success }]}>WhatsApp</Text>
                                             </TouchableOpacity>
                                         </View>
                                     </View>
@@ -1589,9 +1710,9 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                     {/* TAB 5: PORTERÍA Y VIGILANTES (SOLO ADMIN)                     */}
                     {/* ============================================================= */}
                     {tab === 'PORTERIA' && esAdmin && (
-                        <View style={{gap: 14}}>
+                        <View style={{ gap: 14 }}>
                             <TouchableOpacity
-                                style={[styles.topActionBtn, {backgroundColor: '#1E1B4B'}]}
+                                style={[styles.topActionBtn, { backgroundColor: '#1E1B4B' }]}
                                 onPress={() => {
                                     setVigEditando(null);
                                     setVigNombre('');
@@ -1601,36 +1722,32 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                                     setModalVigVisible(true);
                                 }}
                             >
-                                <MaterialCommunityIcons name="shield-plus" size={18} color="#4ADE80"/>
+                                <MaterialCommunityIcons name="shield-plus" size={18} color="#4ADE80" />
                                 <Text style={styles.topActionBtnTxt}>+ Crear Cuenta de Seguridad / Portería</Text>
                             </TouchableOpacity>
 
-                            <View style={[styles.card, {backgroundColor: colors.card, borderColor: colors.border}]}>
-                                <Text style={{fontSize: 15, fontWeight: '800', color: colors.text, marginBottom: 10}}>
+                            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                                <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text, marginBottom: 10 }}>
                                     Personal de Garita Activo ({vigilantes.length})
                                 </Text>
                                 {vigilantes.length === 0 ? (
-                                    <Text style={{fontSize: 12, color: colors.subText}}>
-                                        Crea una cuenta con rol SEGURIDAD para que el vigilante entre al modo escáner
-                                        QR, visitas y paquetería desde su celular o tablet.
+                                    <Text style={{ fontSize: 12, color: colors.subText }}>
+                                        Crea una cuenta con rol SEGURIDAD para que el vigilante entre al modo escáner QR, visitas y paquetería desde su celular o tablet.
                                     </Text>
                                 ) : (
                                     vigilantes.map((v) => (
-                                        <View key={v.id} style={[styles.nominalRow, {
-                                            borderBottomColor: colors.inputBg,
-                                            paddingVertical: 10
-                                        }]}>
-                                            <View style={{flex: 1}}>
-                                                <Text style={{fontSize: 14, fontWeight: '800', color: colors.text}}>
+                                        <View key={v.id} style={[styles.nominalRow, { borderBottomColor: colors.inputBg, paddingVertical: 10 }]}>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={{ fontSize: 14, fontWeight: '800', color: colors.text }}>
                                                     {v.nombre}
                                                 </Text>
-                                                <Text style={{fontSize: 12, color: colors.subText}}>
+                                                <Text style={{ fontSize: 12, color: colors.subText }}>
                                                     Usuario: @{v.username} • {v.telefono || 'Sin tel.'}
                                                 </Text>
                                             </View>
-                                            <View style={{flexDirection: 'row', gap: 6}}>
+                                            <View style={{ flexDirection: 'row', gap: 6 }}>
                                                 <TouchableOpacity
-                                                    style={[styles.smallBtn, {backgroundColor: colors.primarySoft}]}
+                                                    style={[styles.smallBtn, { backgroundColor: colors.primarySoft }]}
                                                     onPress={() => {
                                                         setVigEditando(v);
                                                         setVigNombre(v.nombre);
@@ -1640,13 +1757,13 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                                                         setModalVigVisible(true);
                                                     }}
                                                 >
-                                                    <Feather name="edit-2" size={13} color={colors.primary}/>
+                                                    <Feather name="edit-2" size={13} color={colors.primary} />
                                                 </TouchableOpacity>
                                                 <TouchableOpacity
-                                                    style={[styles.smallBtn, {backgroundColor: colors.dangerBg}]}
+                                                    style={[styles.smallBtn, { backgroundColor: colors.dangerBg }]}
                                                     onPress={() => eliminarVigilante(v)}
                                                 >
-                                                    <Feather name="trash-2" size={13} color={colors.danger}/>
+                                                    <Feather name="trash-2" size={13} color={colors.danger} />
                                                 </TouchableOpacity>
                                             </View>
                                         </View>
@@ -1654,25 +1771,22 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                                 )}
                             </View>
 
-                            <View style={[styles.card, {backgroundColor: colors.card, borderColor: colors.border}]}>
-                                <Text style={{fontSize: 15, fontWeight: '800', color: colors.text, marginBottom: 10}}>
+                            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                                <Text style={{ fontSize: 15, fontWeight: '800', color: colors.text, marginBottom: 10 }}>
                                     Últimas Visitas Registradas en Portería ({visitas.length})
                                 </Text>
                                 {visitas.length === 0 ? (
-                                    <Text style={{fontSize: 12, color: colors.subText}}>
+                                    <Text style={{ fontSize: 12, color: colors.subText }}>
                                         Aún no hay entradas manuales registradas.
                                     </Text>
                                 ) : (
                                     visitas.slice(0, 15).map((vis) => (
-                                        <View key={vis.id} style={[styles.nominalRow, {
-                                            borderBottomColor: colors.inputBg,
-                                            paddingVertical: 8
-                                        }]}>
-                                            <View style={{flex: 1}}>
-                                                <Text style={{fontSize: 13, fontWeight: '800', color: colors.text}}>
+                                        <View key={vis.id} style={[styles.nominalRow, { borderBottomColor: colors.inputBg, paddingVertical: 8 }]}>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={{ fontSize: 13, fontWeight: '800', color: colors.text }}>
                                                     Apto {vis.apto} • {vis.nombreVisitante}
                                                 </Text>
-                                                <Text style={{fontSize: 11, color: colors.subText}}>
+                                                <Text style={{ fontSize: 11, color: colors.subText }}>
                                                     Entrada: {formatearFecha(vis.fechaEntrada)}
                                                     {vis.placaVehiculo ? ` • Placa: ${vis.placaVehiculo}` : ''}
                                                 </Text>
@@ -1697,72 +1811,224 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
 
             {/* ==================== MODALES ==================== */}
 
+            {/* MODAL EXPORTAR ACTA PDF (NOMBRE PERSONALIZADO + CARPETA ANDROID) */}
+            {actaExportando && (
+                <Modal
+                    visible={true}
+                    transparent
+                    statusBarTranslucent
+                    animationType="fade"
+                    onRequestClose={() => setActaExportando(null)}
+                >
+                    <KeyboardAvoidingView
+                        style={[styles.modalBackdrop, { paddingBottom: bottomSafeModal }]}
+                        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+                    >
+                        <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border, maxWidth: 500 }]}>
+                            <View style={styles.modalHeader}>
+                                <View style={{ flex: 1, paddingRight: 10 }}>
+                                    <Text style={[styles.modalTitle, { color: colors.text }]}>
+                                        Exportar Acta de Asamblea (PDF)
+                                    </Text>
+                                    <Text style={{ fontSize: 12, color: colors.subText, marginTop: 2 }} numberOfLines={2}>
+                                        {actaExportando.titulo}
+                                    </Text>
+                                </View>
+                                <TouchableOpacity onPress={() => setActaExportando(null)}>
+                                    <Feather name="x" size={20} color={colors.subText} />
+                                </TouchableOpacity>
+                            </View>
+
+                            <Text style={[styles.label, { color: colors.text }]}>Nombre del archivo PDF</Text>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                                <TextInput
+                                    style={[
+                                        styles.input,
+                                        {
+                                            flex: 1,
+                                            marginBottom: 0,
+                                            backgroundColor: colors.inputBg,
+                                            borderColor: colors.border,
+                                            color: colors.text,
+                                        },
+                                    ]}
+                                    value={actaNombreArchivo}
+                                    onChangeText={setActaNombreArchivo}
+                                    placeholder="Ej: Acta_Asamblea_Porton_2026"
+                                    placeholderTextColor={colors.subText}
+                                    autoCapitalize="none"
+                                />
+                                <View style={[styles.extBadge, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                                    <Text style={{ fontSize: 12, fontWeight: '800', color: colors.subText }}>.pdf</Text>
+                                </View>
+                            </View>
+
+                            {(actaExportando.detalleVotos || []).length > 0 && (
+                                <View style={[styles.switchRow, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                                    <View style={{ flex: 1, paddingRight: 10 }}>
+                                        <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text }}>
+                                            Incluir detalle nominal por apartamento ({actaExportando.detalleVotos.length})
+                                        </Text>
+                                        <Text style={{ fontSize: 11, color: colors.subText }}>
+                                            Muestra la tabla con cada apartamento, votante y fecha/hora.
+                                        </Text>
+                                    </View>
+                                    <Switch
+                                        value={actaIncluirNominal}
+                                        onValueChange={setActaIncluirNominal}
+                                        trackColor={{ false: '#CBD5E1', true: colors.primary }}
+                                        thumbColor="#FFFFFF"
+                                    />
+                                </View>
+                            )}
+
+                            <View style={[styles.pdfPreviewBox, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}>
+                                <Text style={{ fontSize: 10.5, fontWeight: '900', color: colors.primary }}>
+                                    RESUMEN DEL ACTA CERTIFICADA
+                                </Text>
+                                <Text style={{ fontSize: 13.5, fontWeight: '900', color: colors.text, marginTop: 3 }}>
+                                    Quórum: {actaExportando.totalVotos} de {actaExportando.totalUnidades} apartamentos (
+                                    {actaExportando.totalUnidades > 0
+                                        ? Math.round((actaExportando.totalVotos / actaExportando.totalUnidades) * 100)
+                                        : 0}
+                                    %)
+                                </Text>
+                                <Text style={{ fontSize: 11.5, color: colors.subText, marginTop: 2 }}>
+                                    Estado: {actaExportando.estado} • {(actaExportando.resultados || []).length} opciones
+                                </Text>
+                            </View>
+
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+                                <TouchableOpacity
+                                    style={[styles.cancelBtn, { backgroundColor: colors.inputBg, minWidth: 90 }]}
+                                    onPress={() => setActaExportando(null)}
+                                >
+                                    <Text style={{ fontWeight: '700', color: colors.subText }}>Cancelar</Text>
+                                </TouchableOpacity>
+
+                                {Platform.OS === 'android' && (
+                                    <TouchableOpacity
+                                        style={[
+                                            styles.saveBtn,
+                                            {
+                                                flex: 1,
+                                                minWidth: 115,
+                                                backgroundColor: colors.primary,
+                                                flexDirection: 'row',
+                                                justifyContent: 'center',
+                                                alignItems: 'center',
+                                                gap: 6,
+                                            },
+                                            generandoActaPdf && { opacity: 0.6 },
+                                        ]}
+                                        disabled={generandoActaPdf}
+                                        onPress={() => void ejecutarExportacionActaPdf('COMPARTIR')}
+                                    >
+                                        <Feather name="share-2" size={14} color="#FFFFFF" />
+                                        <Text style={styles.saveBtnTxt}>Compartir</Text>
+                                    </TouchableOpacity>
+                                )}
+
+                                <TouchableOpacity
+                                    style={[
+                                        styles.saveBtn,
+                                        {
+                                            flex: 1.4,
+                                            minWidth: 115,
+                                            backgroundColor: '#1E293B',
+                                            flexDirection: 'row',
+                                            justifyContent: 'center',
+                                            alignItems: 'center',
+                                            gap: 6,
+                                        },
+                                        generandoActaPdf && { opacity: 0.6 },
+                                    ]}
+                                    disabled={generandoActaPdf}
+                                    onPress={() => void ejecutarExportacionActaPdf('GUARDAR')}
+                                >
+                                    {generandoActaPdf ? (
+                                        <ActivityIndicator size="small" color="#FFFFFF" />
+                                    ) : (
+                                        <Feather name="download" size={14} color="#FFFFFF" />
+                                    )}
+                                    <Text style={styles.saveBtnTxt}>
+                                        {generandoActaPdf
+                                            ? 'Generando...'
+                                            : Platform.OS === 'android'
+                                                ? 'Guardar PDF'
+                                                : 'Descargar PDF'}
+                                    </Text>
+                                </TouchableOpacity>
+                            </View>
+                        </View>
+                    </KeyboardAvoidingView>
+                </Modal>
+            )}
+
             {/* MODAL NUEVO PAQUETE (ADMIN) */}
-            <Modal visible={modalPaqVisible} transparent statusBarTranslucent animationType="fade"
-                   onRequestClose={() => setModalPaqVisible(false)}>
-                <KeyboardAvoidingView style={[styles.modalBackdrop, {paddingBottom: bottomSafeModal}]}
-                                      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-                    <View style={[styles.modalCard, {backgroundColor: colors.card, borderColor: colors.border}]}>
+            <Modal visible={modalPaqVisible} transparent statusBarTranslucent animationType="fade" onRequestClose={() => setModalPaqVisible(false)}>
+                <KeyboardAvoidingView style={[styles.modalBackdrop, { paddingBottom: bottomSafeModal }]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+                    <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                         <View style={styles.modalHeader}>
-                            <Text style={[styles.modalTitle, {color: colors.text}]}>Registrar Paquete</Text>
+                            <Text style={[styles.modalTitle, { color: colors.text }]}>Registrar Paquete</Text>
                             <TouchableOpacity onPress={() => setModalPaqVisible(false)}>
-                                <Feather name="x" size={20} color={colors.subText}/>
+                                <Feather name="x" size={20} color={colors.subText} />
                             </TouchableOpacity>
                         </View>
-                        <Text style={[styles.label, {color: colors.text}]}>Apartamento Destinatario *</Text>
-                        <TextInput style={[styles.input, {
-                            backgroundColor: colors.inputBg,
-                            borderColor: colors.border,
-                            color: colors.text
-                        }]} value={paqApto} onChangeText={setPaqApto} placeholder="Ej: A-1"
-                                   placeholderTextColor={colors.subText} autoCapitalize="characters"/>
+                        <Text style={[styles.label, { color: colors.text }]}>Apartamento Destinatario *</Text>
+                        <TextInput
+                            style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                            value={paqApto}
+                            onChangeText={setPaqApto}
+                            placeholder="Ej: A-1"
+                            placeholderTextColor={colors.subText}
+                            autoCapitalize="characters"
+                        />
 
-                        <Text style={[styles.label, {color: colors.text}]}>Courier</Text>
-                        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12}}>
+                        <Text style={[styles.label, { color: colors.text }]}>Courier</Text>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
                             {COURIERS.map((c) => (
                                 <TouchableOpacity
                                     key={c}
-                                    style={[styles.filterPill, {
-                                        backgroundColor: colors.inputBg,
-                                        borderColor: colors.border
-                                    }, paqCourier === c && {backgroundColor: '#0F766E', borderColor: '#0F766E'}]}
+                                    style={[
+                                        styles.filterPill,
+                                        { backgroundColor: colors.inputBg, borderColor: colors.border },
+                                        paqCourier === c && { backgroundColor: '#0F766E', borderColor: '#0F766E' },
+                                    ]}
                                     onPress={() => setPaqCourier(c)}
                                 >
-                                    <Text style={{
-                                        fontSize: 11,
-                                        fontWeight: '800',
-                                        color: paqCourier === c ? '#FFFFFF' : colors.text
-                                    }}>{c}</Text>
+                                    <Text style={{ fontSize: 11, fontWeight: '800', color: paqCourier === c ? '#FFFFFF' : colors.text }}>
+                                        {c}
+                                    </Text>
                                 </TouchableOpacity>
                             ))}
                         </View>
 
-                        <Text style={[styles.label, {color: colors.text}]}>Descripción (Opcional)</Text>
-                        <TextInput style={[styles.input, {
-                            backgroundColor: colors.inputBg,
-                            borderColor: colors.border,
-                            color: colors.text
-                        }]} value={paqDesc} onChangeText={setPaqDesc} placeholder="Ej: Caja grande / Sobre"
-                                   placeholderTextColor={colors.subText}/>
+                        <Text style={[styles.label, { color: colors.text }]}>Descripción (Opcional)</Text>
+                        <TextInput
+                            style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                            value={paqDesc}
+                            onChangeText={setPaqDesc}
+                            placeholder="Ej: Caja grande / Sobre"
+                            placeholderTextColor={colors.subText}
+                        />
 
                         <TouchableOpacity
-                            style={[styles.uploadDashed, {borderColor: '#0F766E', backgroundColor: '#0F766E15'}]}
-                            onPress={() => void seleccionarFotoPaquete()}>
-                            <Feather name="image" size={16} color="#0F766E"/>
-                            <Text style={{fontSize: 12, fontWeight: '800', color: '#0F766E'}}>
+                            style={[styles.uploadDashed, { borderColor: '#0F766E', backgroundColor: '#0F766E15' }]}
+                            onPress={() => void seleccionarFotoPaquete()}
+                        >
+                            <Feather name="image" size={16} color="#0F766E" />
+                            <Text style={{ fontSize: 12, fontWeight: '800', color: '#0F766E' }}>
                                 {paqFotoUri ? 'Foto Adjuntada ✓ (Cambiar)' : 'Adjuntar Foto del Paquete (Opcional)'}
                             </Text>
                         </TouchableOpacity>
 
                         <View style={styles.modalFooter}>
-                            <TouchableOpacity style={[styles.cancelBtn, {backgroundColor: colors.inputBg}]}
-                                              onPress={() => setModalPaqVisible(false)}>
-                                <Text style={{fontWeight: '700', color: colors.subText}}>Cancelar</Text>
+                            <TouchableOpacity style={[styles.cancelBtn, { backgroundColor: colors.inputBg }]} onPress={() => setModalPaqVisible(false)}>
+                                <Text style={{ fontWeight: '700', color: colors.subText }}>Cancelar</Text>
                             </TouchableOpacity>
-                            <TouchableOpacity style={[styles.saveBtn, {backgroundColor: '#0F766E'}]}
-                                              disabled={guardandoPaq} onPress={() => void guardarPaqueteAdmin()}>
-                                <Text
-                                    style={styles.saveBtnTxt}>{guardandoPaq ? 'Guardando...' : 'Registrar y Enviar PIN'}</Text>
+                            <TouchableOpacity style={[styles.saveBtn, { backgroundColor: '#0F766E' }]} disabled={guardandoPaq} onPress={() => void guardarPaqueteAdmin()}>
+                                <Text style={styles.saveBtnTxt}>{guardandoPaq ? 'Guardando...' : 'Registrar y Enviar PIN'}</Text>
                             </TouchableOpacity>
                         </View>
                     </View>
@@ -1770,72 +2036,84 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
             </Modal>
 
             {/* MODAL ENTREGAR PAQUETE (ADMIN) */}
-            <Modal visible={paqEntregando !== null} transparent statusBarTranslucent animationType="fade"
-                   onRequestClose={() => setPaqEntregando(null)}>
-                <KeyboardAvoidingView style={[styles.modalBackdrop, {paddingBottom: bottomSafeModal}]}
-                                      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-                    <View style={[styles.modalCard, {backgroundColor: colors.card, borderColor: colors.border}]}>
+            <Modal visible={paqEntregando !== null} transparent statusBarTranslucent animationType="fade" onRequestClose={() => setPaqEntregando(null)}>
+                <KeyboardAvoidingView style={[styles.modalBackdrop, { paddingBottom: bottomSafeModal }]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+                    <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                         <View style={styles.modalHeader}>
-                            <Text style={[styles.modalTitle, {color: colors.text}]}>Entregar •
-                                Apto {paqEntregando?.apto}</Text>
+                            <Text style={[styles.modalTitle, { color: colors.text }]}>Entregar • Apto {paqEntregando?.apto}</Text>
                             <TouchableOpacity onPress={() => setPaqEntregando(null)}>
-                                <Feather name="x" size={20} color={colors.subText}/>
+                                <Feather name="x" size={20} color={colors.subText} />
                             </TouchableOpacity>
                         </View>
-                        <View style={{flexDirection: 'row', gap: 8, marginBottom: 12}}>
-                            <TouchableOpacity style={[styles.filterPill, {
-                                flex: 1,
-                                alignItems: 'center',
-                                backgroundColor: !sinPinEntrega ? colors.primary : colors.inputBg,
-                                borderColor: colors.border
-                            }]} onPress={() => setSinPinEntrega(false)}>
-                                <Text style={{
-                                    fontSize: 12,
-                                    fontWeight: '800',
-                                    color: !sinPinEntrega ? '#FFFFFF' : colors.subText
-                                }}>Con PIN</Text>
+                        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+                            <TouchableOpacity
+                                style={[
+                                    styles.filterPill,
+                                    {
+                                        flex: 1,
+                                        alignItems: 'center',
+                                        backgroundColor: !sinPinEntrega ? colors.primary : colors.inputBg,
+                                        borderColor: colors.border,
+                                    },
+                                ]}
+                                onPress={() => setSinPinEntrega(false)}
+                            >
+                                <Text style={{ fontSize: 12, fontWeight: '800', color: !sinPinEntrega ? '#FFFFFF' : colors.subText }}>
+                                    Con PIN
+                                </Text>
                             </TouchableOpacity>
-                            <TouchableOpacity style={[styles.filterPill, {
-                                flex: 1,
-                                alignItems: 'center',
-                                backgroundColor: sinPinEntrega ? colors.text : colors.inputBg,
-                                borderColor: colors.border
-                            }]} onPress={() => setSinPinEntrega(true)}>
-                                <Text style={{
-                                    fontSize: 12,
-                                    fontWeight: '800',
-                                    color: sinPinEntrega ? colors.bg : colors.subText
-                                }}>Sin PIN</Text>
+                            <TouchableOpacity
+                                style={[
+                                    styles.filterPill,
+                                    {
+                                        flex: 1,
+                                        alignItems: 'center',
+                                        backgroundColor: sinPinEntrega ? colors.text : colors.inputBg,
+                                        borderColor: colors.border,
+                                    },
+                                ]}
+                                onPress={() => setSinPinEntrega(true)}
+                            >
+                                <Text style={{ fontSize: 12, fontWeight: '800', color: sinPinEntrega ? colors.bg : colors.subText }}>
+                                    Sin PIN
+                                </Text>
                             </TouchableOpacity>
                         </View>
                         {!sinPinEntrega && (
-                            <TextInput style={[styles.input, {
-                                backgroundColor: colors.inputBg,
-                                borderColor: colors.border,
-                                color: colors.text,
-                                textAlign: 'center',
-                                fontSize: 20,
-                                fontWeight: '900',
-                                letterSpacing: 6
-                            }]} keyboardType="number-pad" maxLength={4} value={pinEntrega} onChangeText={setPinEntrega}
-                                       placeholder="PIN (4 dígitos)" placeholderTextColor={colors.subText}/>
+                            <TextInput
+                                style={[
+                                    styles.input,
+                                    {
+                                        backgroundColor: colors.inputBg,
+                                        borderColor: colors.border,
+                                        color: colors.text,
+                                        textAlign: 'center',
+                                        fontSize: 20,
+                                        fontWeight: '900',
+                                        letterSpacing: 6,
+                                    },
+                                ]}
+                                keyboardType="number-pad"
+                                maxLength={4}
+                                value={pinEntrega}
+                                onChangeText={setPinEntrega}
+                                placeholder="PIN (4 dígitos)"
+                                placeholderTextColor={colors.subText}
+                            />
                         )}
-                        <TextInput style={[styles.input, {
-                            backgroundColor: colors.inputBg,
-                            borderColor: colors.border,
-                            color: colors.text
-                        }]} value={retiradoPor} onChangeText={setRetiradoPor}
-                                   placeholder={sinPinEntrega ? 'Nombre de quien retira *' : 'Nombre de quien retira (Opcional)'}
-                                   placeholderTextColor={colors.subText}/>
+                        <TextInput
+                            style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                            value={retiradoPor}
+                            onChangeText={setRetiradoPor}
+                            placeholder={sinPinEntrega ? 'Nombre de quien retira *' : 'Nombre de quien retira (Opcional)'}
+                            placeholderTextColor={colors.subText}
+                        />
                         <View style={styles.modalFooter}>
-                            <TouchableOpacity style={[styles.cancelBtn, {backgroundColor: colors.inputBg}]}
-                                              onPress={() => setPaqEntregando(null)}>
-                                <Text style={{fontWeight: '700', color: colors.subText}}>Cancelar</Text>
+                            <TouchableOpacity style={[styles.cancelBtn, { backgroundColor: colors.inputBg }]} onPress={() => setPaqEntregando(null)}>
+                                <Text style={{ fontWeight: '700', color: colors.subText }}>Cancelar</Text>
                             </TouchableOpacity>
-                            <TouchableOpacity style={[styles.saveBtn, {backgroundColor: '#0F766E'}]}
-                                              disabled={entregandoPaq} onPress={() => void confirmarEntregaPaq()}>
-                                <Text
-                                    style={styles.saveBtnTxt}>{entregandoPaq ? 'Guardando...' : 'Confirmar Entrega'}</Text>
+                            <TouchableOpacity style={[styles.saveBtn, { backgroundColor: '#0F766E' }]} disabled={entregandoPaq} onPress={() => void confirmarEntregaPaq()}>
+                                <Text style={styles.saveBtnTxt}>{entregandoPaq ? 'Guardando...' : 'Confirmar Entrega'}</Text>
                             </TouchableOpacity>
                         </View>
                     </View>
@@ -1843,54 +2121,58 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
             </Modal>
 
             {/* MODAL NUEVA VOTACIÓN (ADMIN) */}
-            <Modal visible={modalVotVisible} transparent statusBarTranslucent animationType="fade"
-                   onRequestClose={() => setModalVotVisible(false)}>
-                <KeyboardAvoidingView style={[styles.modalBackdrop, {paddingBottom: bottomSafeModal}]}
-                                      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-                    <View style={[styles.modalCard, {
-                        backgroundColor: colors.card,
-                        borderColor: colors.border,
-                        maxHeight: '88%'
-                    }]}>
+            <Modal visible={modalVotVisible} transparent statusBarTranslucent animationType="fade" onRequestClose={() => setModalVotVisible(false)}>
+                <KeyboardAvoidingView style={[styles.modalBackdrop, { paddingBottom: bottomSafeModal }]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+                    <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border, maxHeight: '88%' }]}>
                         <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
                             <View style={styles.modalHeader}>
-                                <Text style={[styles.modalTitle, {color: colors.text}]}>Nueva Votación de
-                                    Asamblea</Text>
+                                <Text style={[styles.modalTitle, { color: colors.text }]}>Nueva Votación de Asamblea</Text>
                                 <TouchableOpacity onPress={() => setModalVotVisible(false)}>
-                                    <Feather name="x" size={20} color={colors.subText}/>
+                                    <Feather name="x" size={20} color={colors.subText} />
                                 </TouchableOpacity>
                             </View>
-                            <Text style={[styles.label, {color: colors.text}]}>Pregunta / Asunto *</Text>
-                            <TextInput style={[styles.input, {
-                                backgroundColor: colors.inputBg,
-                                borderColor: colors.border,
-                                color: colors.text
-                            }]} value={votTitulo} onChangeText={setVotTitulo}
-                                       placeholder="Ej: ¿Aprobar cambio de portón eléctrico?"
-                                       placeholderTextColor={colors.subText}/>
-                            <Text style={[styles.label, {color: colors.text}]}>Descripción / Presupuesto</Text>
-                            <TextInput style={[styles.input, {
-                                height: 66,
-                                paddingTop: 10,
-                                textAlignVertical: 'top',
-                                backgroundColor: colors.inputBg,
-                                borderColor: colors.border,
-                                color: colors.text
-                            }]} multiline value={votDesc} onChangeText={setVotDesc}
-                                       placeholder="Detalles para que los propietarios decidan"
-                                       placeholderTextColor={colors.subText}/>
+                            <Text style={[styles.label, { color: colors.text }]}>Pregunta / Asunto *</Text>
+                            <TextInput
+                                style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                value={votTitulo}
+                                onChangeText={setVotTitulo}
+                                placeholder="Ej: ¿Aprobar cambio de portón eléctrico?"
+                                placeholderTextColor={colors.subText}
+                            />
+                            <Text style={[styles.label, { color: colors.text }]}>Descripción / Presupuesto</Text>
+                            <TextInput
+                                style={[
+                                    styles.input,
+                                    {
+                                        height: 66,
+                                        paddingTop: 10,
+                                        textAlignVertical: 'top',
+                                        backgroundColor: colors.inputBg,
+                                        borderColor: colors.border,
+                                        color: colors.text,
+                                    },
+                                ]}
+                                multiline
+                                value={votDesc}
+                                onChangeText={setVotDesc}
+                                placeholder="Detalles para que los propietarios decidan"
+                                placeholderTextColor={colors.subText}
+                            />
 
-                            <Text style={[styles.label, {color: colors.text}]}>Opciones de Voto</Text>
+                            <Text style={[styles.label, { color: colors.text }]}>Opciones de Voto</Text>
                             {votOpciones.map((op, idx) => (
-                                <View key={idx} style={{flexDirection: 'row', gap: 6, marginBottom: 8}}>
+                                <View key={idx} style={{ flexDirection: 'row', gap: 6, marginBottom: 8 }}>
                                     <TextInput
-                                        style={[styles.input, {
-                                            flex: 1,
-                                            marginBottom: 0,
-                                            backgroundColor: colors.inputBg,
-                                            borderColor: colors.border,
-                                            color: colors.text
-                                        }]}
+                                        style={[
+                                            styles.input,
+                                            {
+                                                flex: 1,
+                                                marginBottom: 0,
+                                                backgroundColor: colors.inputBg,
+                                                borderColor: colors.border,
+                                                color: colors.text,
+                                            },
+                                        ]}
                                         value={op}
                                         onChangeText={(txt) => setVotOpciones((prev) => prev.map((x, i) => (i === idx ? txt : x)))}
                                         placeholder={`Opción ${idx + 1}`}
@@ -1898,57 +2180,50 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
                                     />
                                     {votOpciones.length > 2 && (
                                         <TouchableOpacity
-                                            style={[styles.smallBtn, {backgroundColor: colors.dangerBg}]}
+                                            style={[styles.smallBtn, { backgroundColor: colors.dangerBg }]}
                                             onPress={() => setVotOpciones((prev) => prev.filter((_, i) => i !== idx))}
                                         >
-                                            <Feather name="x" size={15} color={colors.danger}/>
+                                            <Feather name="x" size={15} color={colors.danger} />
                                         </TouchableOpacity>
                                     )}
                                 </View>
                             ))}
                             <TouchableOpacity
-                                style={[styles.uploadDashed, {
-                                    borderColor: colors.primary,
-                                    backgroundColor: colors.primarySoft
-                                }]}
+                                style={[styles.uploadDashed, { borderColor: colors.primary, backgroundColor: colors.primarySoft }]}
                                 onPress={() => setVotOpciones((prev) => [...prev, ''])}
                             >
-                                <Feather name="plus" size={15} color={colors.primary}/>
-                                <Text style={{fontSize: 12, fontWeight: '800', color: colors.primary}}>Agregar otra
-                                    opción</Text>
+                                <Feather name="plus" size={15} color={colors.primary} />
+                                <Text style={{ fontSize: 12, fontWeight: '800', color: colors.primary }}>Agregar otra opción</Text>
                             </TouchableOpacity>
 
-                            <View style={[styles.switchRow, {
-                                backgroundColor: colors.inputBg,
-                                borderColor: colors.border
-                            }]}>
-                                <View style={{flex: 1, paddingRight: 10}}>
-                                    <Text style={{fontSize: 12, fontWeight: '800', color: colors.text}}>Solo
-                                        apartamentos al día</Text>
-                                    <Text style={{fontSize: 11, color: colors.subText}}>Bloquea el voto a unidades en
-                                        mora de mantenimiento</Text>
+                            <View style={[styles.switchRow, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+                                <View style={{ flex: 1, paddingRight: 10 }}>
+                                    <Text style={{ fontSize: 12, fontWeight: '800', color: colors.text }}>Solo apartamentos al día</Text>
+                                    <Text style={{ fontSize: 11, color: colors.subText }}>Bloquea el voto a unidades en mora de mantenimiento</Text>
                                 </View>
-                                <Switch value={votSoloAlDia} onValueChange={setVotSoloAlDia}
-                                        trackColor={{false: '#CBD5E1', true: colors.primary}} thumbColor="#FFFFFF"/>
+                                <Switch
+                                    value={votSoloAlDia}
+                                    onValueChange={setVotSoloAlDia}
+                                    trackColor={{ false: '#CBD5E1', true: colors.primary }}
+                                    thumbColor="#FFFFFF"
+                                />
                             </View>
 
-                            <Text style={[styles.label, {color: colors.text}]}>Fecha límite (Opcional)</Text>
-                            <TextInput style={[styles.input, {
-                                backgroundColor: colors.inputBg,
-                                borderColor: colors.border,
-                                color: colors.text
-                            }]} value={votFechaCierre} onChangeText={setVotFechaCierre} placeholder="YYYY-MM-DD"
-                                       placeholderTextColor={colors.subText}/>
+                            <Text style={[styles.label, { color: colors.text }]}>Fecha límite (Opcional)</Text>
+                            <TextInput
+                                style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                value={votFechaCierre}
+                                onChangeText={setVotFechaCierre}
+                                placeholder="YYYY-MM-DD"
+                                placeholderTextColor={colors.subText}
+                            />
 
                             <View style={styles.modalFooter}>
-                                <TouchableOpacity style={[styles.cancelBtn, {backgroundColor: colors.inputBg}]}
-                                                  onPress={() => setModalVotVisible(false)}>
-                                    <Text style={{fontWeight: '700', color: colors.subText}}>Cancelar</Text>
+                                <TouchableOpacity style={[styles.cancelBtn, { backgroundColor: colors.inputBg }]} onPress={() => setModalVotVisible(false)}>
+                                    <Text style={{ fontWeight: '700', color: colors.subText }}>Cancelar</Text>
                                 </TouchableOpacity>
-                                <TouchableOpacity style={[styles.saveBtn, {backgroundColor: colors.primary}]}
-                                                  disabled={guardandoVot} onPress={() => void crearVotacion()}>
-                                    <Text
-                                        style={styles.saveBtnTxt}>{guardandoVot ? 'Publicando...' : 'Abrir Votación'}</Text>
+                                <TouchableOpacity style={[styles.saveBtn, { backgroundColor: colors.primary }]} disabled={guardandoVot} onPress={() => void crearVotacion()}>
+                                    <Text style={styles.saveBtnTxt}>{guardandoVot ? 'Publicando...' : 'Abrir Votación'}</Text>
                                 </TouchableOpacity>
                             </View>
                         </ScrollView>
@@ -1957,67 +2232,64 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
             </Modal>
 
             {/* MODAL SUBIR DOCUMENTO (ADMIN) */}
-            <Modal visible={modalDocVisible} transparent statusBarTranslucent animationType="fade"
-                   onRequestClose={() => setModalDocVisible(false)}>
-                <KeyboardAvoidingView style={[styles.modalBackdrop, {paddingBottom: bottomSafeModal}]}
-                                      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-                    <View style={[styles.modalCard, {backgroundColor: colors.card, borderColor: colors.border}]}>
+            <Modal visible={modalDocVisible} transparent statusBarTranslucent animationType="fade" onRequestClose={() => setModalDocVisible(false)}>
+                <KeyboardAvoidingView style={[styles.modalBackdrop, { paddingBottom: bottomSafeModal }]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+                    <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                         <View style={styles.modalHeader}>
-                            <Text style={[styles.modalTitle, {color: colors.text}]}>Subir Documento Oficial</Text>
+                            <Text style={[styles.modalTitle, { color: colors.text }]}>Subir Documento Oficial</Text>
                             <TouchableOpacity onPress={() => setModalDocVisible(false)}>
-                                <Feather name="x" size={20} color={colors.subText}/>
+                                <Feather name="x" size={20} color={colors.subText} />
                             </TouchableOpacity>
                         </View>
-                        <Text style={[styles.label, {color: colors.text}]}>Título *</Text>
-                        <TextInput style={[styles.input, {
-                            backgroundColor: colors.inputBg,
-                            borderColor: colors.border,
-                            color: colors.text
-                        }]} value={docTitulo} onChangeText={setDocTitulo} placeholder="Ej: Reglamento Interno 2026"
-                                   placeholderTextColor={colors.subText}/>
-                        <Text style={[styles.label, {color: colors.text}]}>Categoría</Text>
-                        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12}}>
+                        <Text style={[styles.label, { color: colors.text }]}>Título *</Text>
+                        <TextInput
+                            style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                            value={docTitulo}
+                            onChangeText={setDocTitulo}
+                            placeholder="Ej: Reglamento Interno 2026"
+                            placeholderTextColor={colors.subText}
+                        />
+                        <Text style={[styles.label, { color: colors.text }]}>Categoría</Text>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
                             {CATEGORIAS_DOC.map((cat) => (
-                                <TouchableOpacity key={cat} style={[styles.filterPill, {
-                                    backgroundColor: colors.inputBg,
-                                    borderColor: colors.border
-                                }, docCategoria === cat && {
-                                    backgroundColor: colors.primary,
-                                    borderColor: colors.primary
-                                }]} onPress={() => setDocCategoria(cat)}>
-                                    <Text style={{
-                                        fontSize: 11,
-                                        fontWeight: '800',
-                                        color: docCategoria === cat ? '#FFFFFF' : colors.text
-                                    }}>{cat}</Text>
+                                <TouchableOpacity
+                                    key={cat}
+                                    style={[
+                                        styles.filterPill,
+                                        { backgroundColor: colors.inputBg, borderColor: colors.border },
+                                        docCategoria === cat && { backgroundColor: colors.primary, borderColor: colors.primary },
+                                    ]}
+                                    onPress={() => setDocCategoria(cat)}
+                                >
+                                    <Text style={{ fontSize: 11, fontWeight: '800', color: docCategoria === cat ? '#FFFFFF' : colors.text }}>
+                                        {cat}
+                                    </Text>
                                 </TouchableOpacity>
                             ))}
                         </View>
-                        <Text style={[styles.label, {color: colors.text}]}>Descripción (Opcional)</Text>
-                        <TextInput style={[styles.input, {
-                            backgroundColor: colors.inputBg,
-                            borderColor: colors.border,
-                            color: colors.text
-                        }]} value={docDesc} onChangeText={setDocDesc} placeholder="Resumen corto del documento"
-                                   placeholderTextColor={colors.subText}/>
-                        <TouchableOpacity style={[styles.uploadDashed, {
-                            borderColor: colors.primary,
-                            backgroundColor: colors.primarySoft
-                        }]} onPress={() => void seleccionarArchivoDocumento()}>
-                            <Feather name="file-plus" size={16} color={colors.primary}/>
-                            <Text style={{fontSize: 12, fontWeight: '800', color: colors.primary}} numberOfLines={1}>
+                        <Text style={[styles.label, { color: colors.text }]}>Descripción (Opcional)</Text>
+                        <TextInput
+                            style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                            value={docDesc}
+                            onChangeText={setDocDesc}
+                            placeholder="Resumen corto del documento"
+                            placeholderTextColor={colors.subText}
+                        />
+                        <TouchableOpacity
+                            style={[styles.uploadDashed, { borderColor: colors.primary, backgroundColor: colors.primarySoft }]}
+                            onPress={() => void seleccionarArchivoDocumento()}
+                        >
+                            <Feather name="file-plus" size={16} color={colors.primary} />
+                            <Text style={{ fontSize: 12, fontWeight: '800', color: colors.primary }} numberOfLines={1}>
                                 {docNombreArchivo ? `✓ ${docNombreArchivo}` : 'Seleccionar PDF o Imagen (Máx 10MB)'}
                             </Text>
                         </TouchableOpacity>
                         <View style={styles.modalFooter}>
-                            <TouchableOpacity style={[styles.cancelBtn, {backgroundColor: colors.inputBg}]}
-                                              onPress={() => setModalDocVisible(false)}>
-                                <Text style={{fontWeight: '700', color: colors.subText}}>Cancelar</Text>
+                            <TouchableOpacity style={[styles.cancelBtn, { backgroundColor: colors.inputBg }]} onPress={() => setModalDocVisible(false)}>
+                                <Text style={{ fontWeight: '700', color: colors.subText }}>Cancelar</Text>
                             </TouchableOpacity>
-                            <TouchableOpacity style={[styles.saveBtn, {backgroundColor: colors.primary}]}
-                                              disabled={guardandoDoc} onPress={() => void subirDocumento()}>
-                                <Text
-                                    style={styles.saveBtnTxt}>{guardandoDoc ? 'Subiendo...' : 'Publicar Documento'}</Text>
+                            <TouchableOpacity style={[styles.saveBtn, { backgroundColor: colors.primary }]} disabled={guardandoDoc} onPress={() => void subirDocumento()}>
+                                <Text style={styles.saveBtnTxt}>{guardandoDoc ? 'Subiendo...' : 'Publicar Documento'}</Text>
                             </TouchableOpacity>
                         </View>
                     </View>
@@ -2025,61 +2297,60 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
             </Modal>
 
             {/* MODAL CONTACTO EMERGENCIA (ADMIN) */}
-            <Modal visible={modalEmergVisible} transparent statusBarTranslucent animationType="fade"
-                   onRequestClose={() => setModalEmergVisible(false)}>
-                <KeyboardAvoidingView style={[styles.modalBackdrop, {paddingBottom: bottomSafeModal}]}
-                                      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-                    <View style={[styles.modalCard, {backgroundColor: colors.card, borderColor: colors.border}]}>
+            <Modal visible={modalEmergVisible} transparent statusBarTranslucent animationType="fade" onRequestClose={() => setModalEmergVisible(false)}>
+                <KeyboardAvoidingView style={[styles.modalBackdrop, { paddingBottom: bottomSafeModal }]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+                    <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                         <View style={styles.modalHeader}>
-                            <Text style={[styles.modalTitle, {color: colors.text}]}>Contacto de Emergencia</Text>
+                            <Text style={[styles.modalTitle, { color: colors.text }]}>Contacto de Emergencia</Text>
                             <TouchableOpacity onPress={() => setModalEmergVisible(false)}>
-                                <Feather name="x" size={20} color={colors.subText}/>
+                                <Feather name="x" size={20} color={colors.subText} />
                             </TouchableOpacity>
                         </View>
-                        <Text style={[styles.label, {color: colors.text}]}>Nombre o Entidad *</Text>
-                        <TextInput style={[styles.input, {
-                            backgroundColor: colors.inputBg,
-                            borderColor: colors.border,
-                            color: colors.text
-                        }]} value={emergNombre} onChangeText={setEmergNombre} placeholder="Ej: Juan Pérez (Plomería)"
-                                   placeholderTextColor={colors.subText}/>
-                        <Text style={[styles.label, {color: colors.text}]}>Servicio / Rol *</Text>
-                        <TextInput style={[styles.input, {
-                            backgroundColor: colors.inputBg,
-                            borderColor: colors.border,
-                            color: colors.text
-                        }]} value={emergRol} onChangeText={setEmergRol}
-                                   placeholder="Ej: Plomero, Electricista, Bomberos"
-                                   placeholderTextColor={colors.subText}/>
-                        <View style={{flexDirection: 'row', gap: 10}}>
-                            <View style={{flex: 1}}>
-                                <Text style={[styles.label, {color: colors.text}]}>Teléfono *</Text>
-                                <TextInput style={[styles.input, {
-                                    backgroundColor: colors.inputBg,
-                                    borderColor: colors.border,
-                                    color: colors.text
-                                }]} value={emergTel} onChangeText={setEmergTel} keyboardType="phone-pad"
-                                           placeholder="809-000-0000" placeholderTextColor={colors.subText}/>
+                        <Text style={[styles.label, { color: colors.text }]}>Nombre o Entidad *</Text>
+                        <TextInput
+                            style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                            value={emergNombre}
+                            onChangeText={setEmergNombre}
+                            placeholder="Ej: Juan Pérez (Plomería)"
+                            placeholderTextColor={colors.subText}
+                        />
+                        <Text style={[styles.label, { color: colors.text }]}>Servicio / Rol *</Text>
+                        <TextInput
+                            style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                            value={emergRol}
+                            onChangeText={setEmergRol}
+                            placeholder="Ej: Plomero, Electricista, Bomberos"
+                            placeholderTextColor={colors.subText}
+                        />
+                        <View style={{ flexDirection: 'row', gap: 10 }}>
+                            <View style={{ flex: 1 }}>
+                                <Text style={[styles.label, { color: colors.text }]}>Teléfono *</Text>
+                                <TextInput
+                                    style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                    value={emergTel}
+                                    onChangeText={setEmergTel}
+                                    keyboardType="phone-pad"
+                                    placeholder="809-000-0000"
+                                    placeholderTextColor={colors.subText}
+                                />
                             </View>
-                            <View style={{flex: 0.9}}>
-                                <Text style={[styles.label, {color: colors.text}]}>Horario</Text>
-                                <TextInput style={[styles.input, {
-                                    backgroundColor: colors.inputBg,
-                                    borderColor: colors.border,
-                                    color: colors.text
-                                }]} value={emergHorario} onChangeText={setEmergHorario} placeholder="24/7"
-                                           placeholderTextColor={colors.subText}/>
+                            <View style={{ flex: 0.9 }}>
+                                <Text style={[styles.label, { color: colors.text }]}>Horario</Text>
+                                <TextInput
+                                    style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                    value={emergHorario}
+                                    onChangeText={setEmergHorario}
+                                    placeholder="24/7"
+                                    placeholderTextColor={colors.subText}
+                                />
                             </View>
                         </View>
                         <View style={styles.modalFooter}>
-                            <TouchableOpacity style={[styles.cancelBtn, {backgroundColor: colors.inputBg}]}
-                                              onPress={() => setModalEmergVisible(false)}>
-                                <Text style={{fontWeight: '700', color: colors.subText}}>Cancelar</Text>
+                            <TouchableOpacity style={[styles.cancelBtn, { backgroundColor: colors.inputBg }]} onPress={() => setModalEmergVisible(false)}>
+                                <Text style={{ fontWeight: '700', color: colors.subText }}>Cancelar</Text>
                             </TouchableOpacity>
-                            <TouchableOpacity style={[styles.saveBtn, {backgroundColor: colors.danger}]}
-                                              disabled={guardandoEmerg} onPress={() => void guardarEmergencia()}>
-                                <Text
-                                    style={styles.saveBtnTxt}>{guardandoEmerg ? 'Guardando...' : 'Guardar Contacto'}</Text>
+                            <TouchableOpacity style={[styles.saveBtn, { backgroundColor: colors.danger }]} disabled={guardandoEmerg} onPress={() => void guardarEmergencia()}>
+                                <Text style={styles.saveBtnTxt}>{guardandoEmerg ? 'Guardando...' : 'Guardar Contacto'}</Text>
                             </TouchableOpacity>
                         </View>
                     </View>
@@ -2087,64 +2358,67 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
             </Modal>
 
             {/* MODAL VIGILANTE SEGURIDAD (ADMIN) */}
-            <Modal visible={modalVigVisible} transparent statusBarTranslucent animationType="fade"
-                   onRequestClose={() => setModalVigVisible(false)}>
-                <KeyboardAvoidingView style={[styles.modalBackdrop, {paddingBottom: bottomSafeModal}]}
-                                      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-                    <View style={[styles.modalCard, {backgroundColor: colors.card, borderColor: colors.border}]}>
+            <Modal visible={modalVigVisible} transparent statusBarTranslucent animationType="fade" onRequestClose={() => setModalVigVisible(false)}>
+                <KeyboardAvoidingView style={[styles.modalBackdrop, { paddingBottom: bottomSafeModal }]} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+                    <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
                         <View style={styles.modalHeader}>
-                            <Text style={[styles.modalTitle, {color: colors.text}]}>
+                            <Text style={[styles.modalTitle, { color: colors.text }]}>
                                 {vigEditando ? 'Editar Vigilante' : 'Nueva Cuenta de Seguridad'}
                             </Text>
                             <TouchableOpacity onPress={() => setModalVigVisible(false)}>
-                                <Feather name="x" size={20} color={colors.subText}/>
+                                <Feather name="x" size={20} color={colors.subText} />
                             </TouchableOpacity>
                         </View>
-                        <Text style={[styles.label, {color: colors.text}]}>Nombre Completo *</Text>
-                        <TextInput style={[styles.input, {
-                            backgroundColor: colors.inputBg,
-                            borderColor: colors.border,
-                            color: colors.text
-                        }]} value={vigNombre} onChangeText={setVigNombre} placeholder="Ej: Pedro Seguridad Nocturna"
-                                   placeholderTextColor={colors.subText}/>
-                        <View style={{flexDirection: 'row', gap: 10}}>
-                            <View style={{flex: 1}}>
-                                <Text style={[styles.label, {color: colors.text}]}>Usuario *</Text>
-                                <TextInput style={[styles.input, {
-                                    backgroundColor: colors.inputBg,
-                                    borderColor: colors.border,
-                                    color: colors.text
-                                }]} value={vigUser} onChangeText={setVigUser} autoCapitalize="none"
-                                           placeholder="ej: garita1" placeholderTextColor={colors.subText}/>
+                        <Text style={[styles.label, { color: colors.text }]}>Nombre Completo *</Text>
+                        <TextInput
+                            style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                            value={vigNombre}
+                            onChangeText={setVigNombre}
+                            placeholder="Ej: Pedro Seguridad Nocturna"
+                            placeholderTextColor={colors.subText}
+                        />
+                        <View style={{ flexDirection: 'row', gap: 10 }}>
+                            <View style={{ flex: 1 }}>
+                                <Text style={[styles.label, { color: colors.text }]}>Usuario *</Text>
+                                <TextInput
+                                    style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                    value={vigUser}
+                                    onChangeText={setVigUser}
+                                    autoCapitalize="none"
+                                    placeholder="ej: garita1"
+                                    placeholderTextColor={colors.subText}
+                                />
                             </View>
-                            <View style={{flex: 1}}>
-                                <Text style={[styles.label, {color: colors.text}]}>Teléfono</Text>
-                                <TextInput style={[styles.input, {
-                                    backgroundColor: colors.inputBg,
-                                    borderColor: colors.border,
-                                    color: colors.text
-                                }]} value={vigTel} onChangeText={setVigTel} keyboardType="phone-pad"
-                                           placeholder="809-000-0000" placeholderTextColor={colors.subText}/>
+                            <View style={{ flex: 1 }}>
+                                <Text style={[styles.label, { color: colors.text }]}>Teléfono</Text>
+                                <TextInput
+                                    style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                                    value={vigTel}
+                                    onChangeText={setVigTel}
+                                    keyboardType="phone-pad"
+                                    placeholder="809-000-0000"
+                                    placeholderTextColor={colors.subText}
+                                />
                             </View>
                         </View>
-                        <Text
-                            style={[styles.label, {color: colors.text}]}>Contraseña {vigEditando ? '(Opcional)' : '*'}</Text>
-                        <TextInput style={[styles.input, {
-                            backgroundColor: colors.inputBg,
-                            borderColor: colors.border,
-                            color: colors.text
-                        }]} value={vigPass} onChangeText={setVigPass} secureTextEntry autoCapitalize="none"
-                                   placeholder={vigEditando ? 'Vacío = mantener actual' : 'Clave de acceso'}
-                                   placeholderTextColor={colors.subText}/>
+                        <Text style={[styles.label, { color: colors.text }]}>
+                            Contraseña {vigEditando ? '(Opcional)' : '*'}
+                        </Text>
+                        <TextInput
+                            style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text }]}
+                            value={vigPass}
+                            onChangeText={setVigPass}
+                            secureTextEntry
+                            autoCapitalize="none"
+                            placeholder={vigEditando ? 'Vacío = mantener actual' : 'Clave de acceso'}
+                            placeholderTextColor={colors.subText}
+                        />
                         <View style={styles.modalFooter}>
-                            <TouchableOpacity style={[styles.cancelBtn, {backgroundColor: colors.inputBg}]}
-                                              onPress={() => setModalVigVisible(false)}>
-                                <Text style={{fontWeight: '700', color: colors.subText}}>Cancelar</Text>
+                            <TouchableOpacity style={[styles.cancelBtn, { backgroundColor: colors.inputBg }]} onPress={() => setModalVigVisible(false)}>
+                                <Text style={{ fontWeight: '700', color: colors.subText }}>Cancelar</Text>
                             </TouchableOpacity>
-                            <TouchableOpacity style={[styles.saveBtn, {backgroundColor: '#1E1B4B'}]}
-                                              disabled={guardandoVig} onPress={() => void guardarVigilante()}>
-                                <Text
-                                    style={styles.saveBtnTxt}>{guardandoVig ? 'Guardando...' : 'Guardar Cuenta'}</Text>
+                            <TouchableOpacity style={[styles.saveBtn, { backgroundColor: '#1E1B4B' }]} disabled={guardandoVig} onPress={() => void guardarVigilante()}>
+                                <Text style={styles.saveBtnTxt}>{guardandoVig ? 'Guardando...' : 'Guardar Cuenta'}</Text>
                             </TouchableOpacity>
                         </View>
                     </View>
@@ -2152,14 +2426,14 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
             </Modal>
 
             {/* VISOR IMAGEN PANTALLA COMPLETA */}
-            <Modal visible={visorImagenUrl !== null} transparent animationType="fade"
-                   onRequestClose={() => setVisorImagenUrl(null)}>
+            <Modal visible={visorImagenUrl !== null} transparent animationType="fade" onRequestClose={() => setVisorImagenUrl(null)}>
                 <View style={styles.lightbox}>
                     <TouchableOpacity style={styles.lightboxClose} onPress={() => setVisorImagenUrl(null)}>
-                        <Feather name="x" size={24} color="#FFFFFF"/>
+                        <Feather name="x" size={24} color="#FFFFFF" />
                     </TouchableOpacity>
-                    {visorImagenUrl &&
-                        <Image source={{uri: visorImagenUrl}} style={{flex: 1, width: '100%'}} resizeMode="contain"/>}
+                    {visorImagenUrl && (
+                        <Image source={{ uri: visorImagenUrl }} style={{ flex: 1, width: '100%' }} resizeMode="contain" />
+                    )}
                 </View>
             </Modal>
         </ScrollView>
@@ -2167,11 +2441,11 @@ export function ComunidadModule({tabControlado, ocultarCabecera = false}: Comuni
 }
 
 const styles = StyleSheet.create({
-    container: {flex: 1},
-    content: {padding: 20, paddingBottom: 60, gap: 16},
-    headerRow: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
-    pageTitle: {fontSize: 22, fontWeight: '800'},
-    pageSub: {fontSize: 13, marginTop: 2},
+    container: { flex: 1 },
+    content: { padding: 20, paddingBottom: 60, gap: 16 },
+    headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    pageTitle: { fontSize: 22, fontWeight: '800' },
+    pageSub: { fontSize: 13, marginTop: 2 },
     tabChip: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -2181,7 +2455,7 @@ const styles = StyleSheet.create({
         borderRadius: 20,
         borderWidth: 1,
     },
-    tabChipTxt: {fontSize: 12, fontWeight: '800'},
+    tabChipTxt: { fontSize: 12, fontWeight: '800' },
     topActionBtn: {
         height: 46,
         borderRadius: 12,
@@ -2190,11 +2464,11 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         gap: 8,
     },
-    topActionBtnTxt: {color: '#FFFFFF', fontSize: 13, fontWeight: '800'},
-    emptyCard: {borderRadius: 16, padding: 32, borderWidth: 1, alignItems: 'center'},
-    card: {borderRadius: 16, padding: 16, borderWidth: 1},
-    iconSquare: {width: 52, height: 52, borderRadius: 12, alignItems: 'center', justifyContent: 'center'},
-    badge: {paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7},
+    topActionBtnTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+    emptyCard: { borderRadius: 16, padding: 32, borderWidth: 1, alignItems: 'center' },
+    card: { borderRadius: 16, padding: 16, borderWidth: 1 },
+    iconSquare: { width: 52, height: 52, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+    badge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 7 },
     pinBanner: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -2220,7 +2494,7 @@ const styles = StyleSheet.create({
         paddingVertical: 9,
         borderRadius: 10,
     },
-    smallBtnTxt: {color: '#FFFFFF', fontSize: 12, fontWeight: '800'},
+    smallBtnTxt: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
     infoPill: {
         flexDirection: 'row',
         alignItems: 'center',
@@ -2228,10 +2502,10 @@ const styles = StyleSheet.create({
         padding: 12,
         borderRadius: 12,
     },
-    voteOptionCard: {borderRadius: 12, borderWidth: 1.5, padding: 12},
-    barTrack: {height: 8, borderRadius: 5, overflow: 'hidden'},
-    barFill: {height: '100%', borderRadius: 5},
-    nominalBox: {marginTop: 12, borderRadius: 10, borderWidth: 1, paddingHorizontal: 12},
+    voteOptionCard: { borderRadius: 12, borderWidth: 1.5, padding: 12 },
+    barTrack: { height: 8, borderRadius: 5, overflow: 'hidden' },
+    barFill: { height: '100%', borderRadius: 5 },
+    nominalBox: { marginTop: 12, borderRadius: 10, borderWidth: 1, paddingHorizontal: 12 },
     nominalRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',
@@ -2240,7 +2514,7 @@ const styles = StyleSheet.create({
         borderBottomWidth: 1,
         gap: 8,
     },
-    filterPill: {paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, borderWidth: 1},
+    filterPill: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, borderWidth: 1 },
     modalBackdrop: {
         flex: 1,
         backgroundColor: 'rgba(15,23,42,0.7)',
@@ -2248,10 +2522,10 @@ const styles = StyleSheet.create({
         alignItems: 'center',
         padding: 18,
     },
-    modalCard: {width: '100%', maxWidth: 460, borderRadius: 20, padding: 20, borderWidth: 1},
-    modalHeader: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14},
-    modalTitle: {fontSize: 17, fontWeight: '800'},
-    label: {fontSize: 12, fontWeight: '700', marginBottom: 5},
+    modalCard: { width: '100%', maxWidth: 460, borderRadius: 20, padding: 20, borderWidth: 1 },
+    modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
+    modalTitle: { fontSize: 17, fontWeight: '800' },
+    label: { fontSize: 12, fontWeight: '700', marginBottom: 5 },
     input: {
         height: 44,
         borderWidth: 1,
@@ -2261,6 +2535,19 @@ const styles = StyleSheet.create({
         marginBottom: 12,
         outlineStyle: 'none',
     } as any,
+    extBadge: {
+        height: 44,
+        paddingHorizontal: 12,
+        borderRadius: 10,
+        borderWidth: 1,
+        justifyContent: 'center',
+    },
+    pdfPreviewBox: {
+        borderRadius: 12,
+        borderWidth: 1,
+        padding: 12,
+        marginBottom: 12,
+    },
     uploadDashed: {
         borderWidth: 1,
         borderStyle: 'dashed',
@@ -2281,11 +2568,11 @@ const styles = StyleSheet.create({
         padding: 12,
         marginBottom: 12,
     },
-    modalFooter: {flexDirection: 'row', gap: 10, marginTop: 6},
-    cancelBtn: {flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center'},
-    saveBtn: {flex: 1.5, paddingVertical: 12, borderRadius: 10, alignItems: 'center'},
-    saveBtnTxt: {color: '#FFFFFF', fontSize: 13, fontWeight: '800'},
-    lightbox: {flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', padding: 24, justifyContent: 'center'},
+    modalFooter: { flexDirection: 'row', gap: 10, marginTop: 6 },
+    cancelBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+    saveBtn: { flex: 1.5, paddingVertical: 12, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+    saveBtnTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
+    lightbox: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', padding: 24, justifyContent: 'center' },
     lightboxClose: {
         position: 'absolute',
         top: 44,
