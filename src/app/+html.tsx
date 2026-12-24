@@ -46,6 +46,7 @@ export default function RootHtml({ children }: PropsWithChildren) {
             <meta name="twitter:title" content={TITLE} />
             <meta name="twitter:description" content={DESCRIPTION} />
             <meta name="twitter:image" content={OG_IMAGE} />
+            <meta name="google-site-verification" content="ayqE8BI8Z6SQKUf7m37XG2ba9On-FqmeepCgBTEG5Sw" />
 
             <ScrollViewStyleReset />
         </head>

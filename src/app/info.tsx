@@ -236,6 +236,8 @@ export default function InfoResiFlowScreen() {
     const [rAdminTel, setRAdminTel] = useState('');
     const [rEmail, setREmail] = useState('');
 
+    const planSeleccionado = planes.find((p) => p.codigo === rPlan) || null;
+
     const cargarPlanesDesdeBD = async () => {
         setCargandoPlanes(true);
         setErrorPlanes(false);
@@ -314,6 +316,19 @@ export default function InfoResiFlowScreen() {
             return;
         }
 
+        const unidadesNum = parseInt(rUnidades, 10) || 0;
+        if (unidadesNum < 1) {
+            ResiAlert.warning('Unidades Inválidas', 'Indica al menos 1 unidad / apartamento.');
+            return;
+        }
+        if (planSeleccionado && unidadesNum > planSeleccionado.maxUnidades) {
+            ResiAlert.warning(
+                'Límite del Plan',
+                `El plan ${planSeleccionado.nombre} permite hasta ${planSeleccionado.maxUnidades} unidades. Para ${unidadesNum} unidades selecciona un plan superior.`
+            );
+            return;
+        }
+
         setEnviandoReg(true);
         try {
             const res = await fetch(`${API_MASTER}/public/registrar-residencial`, {
@@ -322,7 +337,7 @@ export default function InfoResiFlowScreen() {
                 body: JSON.stringify({
                     nombreResidencial: rNombreRes.trim(),
                     bloques: rBloques.trim() || 'Torre A',
-                    totalUnidades: parseInt(rUnidades, 10) || 12,
+                    totalUnidades: unidadesNum,
                     codigoPlan: rPlan,
                     adminNombre: rAdminNombre.trim(),
                     adminUsername: rAdminUser.trim(),
@@ -539,20 +554,52 @@ export default function InfoResiFlowScreen() {
                         </View>
 
                         <View style={styles.metricsStrip}>
-                            <View style={[styles.metricCard, isMobile && styles.metricCardMobile, { backgroundColor: '#EFF6FF', borderColor: '#DBEAFE' }]}>
-                                <Text style={[styles.metricValue, { color: '#2563EB' }]}>0%</Text>
+                            <View
+                                style={[
+                                    styles.metricCard,
+                                    isMobile ? styles.metricCardMobile : styles.metricCardDesktop,
+                                    { backgroundColor: '#EFF6FF', borderColor: '#DBEAFE' },
+                                ]}
+                            >
+                                <Text style={[styles.metricValue, isMobile && styles.metricValueMobile, { color: '#2563EB' }]}>
+                                    0%
+                                </Text>
                                 <Text style={styles.metricLabel}>Comisión por cuota</Text>
                             </View>
-                            <View style={[styles.metricCard, isMobile && styles.metricCardMobile, { backgroundColor: '#ECFDF5', borderColor: '#D1FAE5' }]}>
-                                <Text style={[styles.metricValue, { color: '#059669' }]}>{diasPrueba} días</Text>
+                            <View
+                                style={[
+                                    styles.metricCard,
+                                    isMobile ? styles.metricCardMobile : styles.metricCardDesktop,
+                                    { backgroundColor: '#ECFDF5', borderColor: '#D1FAE5' },
+                                ]}
+                            >
+                                <Text style={[styles.metricValue, isMobile && styles.metricValueMobile, { color: '#059669' }]}>
+                                    {diasPrueba} días
+                                </Text>
                                 <Text style={styles.metricLabel}>Prueba sin tarjeta</Text>
                             </View>
-                            <View style={[styles.metricCard, isMobile && styles.metricCardMobile, { backgroundColor: '#F0F9FF', borderColor: '#E0F2FE' }]}>
-                                <Text style={[styles.metricValue, { color: '#0284C7' }]}>IA + PDF</Text>
+                            <View
+                                style={[
+                                    styles.metricCard,
+                                    isMobile ? styles.metricCardMobile : styles.metricCardDesktop,
+                                    { backgroundColor: '#F0F9FF', borderColor: '#E0F2FE' },
+                                ]}
+                            >
+                                <Text style={[styles.metricValue, isMobile && styles.metricValueMobile, { color: '#0284C7' }]}>
+                                    IA + PDF
+                                </Text>
                                 <Text style={styles.metricLabel}>Vouchers y cobros</Text>
                             </View>
-                            <View style={[styles.metricCard, isMobile && styles.metricCardMobile, { backgroundColor: '#F5F3FF', borderColor: '#EDE9FE' }]}>
-                                <Text style={[styles.metricValue, { color: '#7C3AED' }]}>100% RD</Text>
+                            <View
+                                style={[
+                                    styles.metricCard,
+                                    isMobile ? styles.metricCardMobile : styles.metricCardDesktop,
+                                    { backgroundColor: '#F5F3FF', borderColor: '#EDE9FE' },
+                                ]}
+                            >
+                                <Text style={[styles.metricValue, isMobile && styles.metricValueMobile, { color: '#7C3AED' }]}>
+                                    100% RD
+                                </Text>
                                 <Text style={styles.metricLabel}>Precios en RD$</Text>
                             </View>
                         </View>
@@ -625,7 +672,7 @@ export default function InfoResiFlowScreen() {
                                     style={[
                                         styles.stepCard,
                                         isMobile && { width: '100%' },
-                                        isTablet && { width: '48.5%' },
+                                        isTablet && { flexBasis: '47%', flexGrow: 1 },
                                         isDesktop && { flex: 1 },
                                     ]}
                                 >
@@ -690,6 +737,7 @@ export default function InfoResiFlowScreen() {
                                         key={plan.id || plan.codigo}
                                         style={[
                                             styles.planCard,
+                                            isDesktop ? { flex: 1 } : { width: '100%' },
                                             isMobile && { padding: 20 },
                                             plan.destacado && styles.planCardFeatured,
                                         ]}
@@ -709,7 +757,7 @@ export default function InfoResiFlowScreen() {
 
                                         <View style={styles.planDivider} />
 
-                                        <View style={styles.planBenefits}>
+                                        <View style={[styles.planBenefits, isDesktop && { flex: 1 }]}>
                                             {beneficiosDinamicos.map((b) => (
                                                 <View key={b} style={styles.bulletRow}>
                                                     <Feather name="check-circle" size={15} color={estilo.color} style={{ marginTop: 2 }} />
@@ -801,7 +849,7 @@ export default function InfoResiFlowScreen() {
                                 key={item.q}
                                 style={[
                                     styles.faqCard,
-                                    !isDesktop && !isTablet && { width: '100%', padding: 18 },
+                                    isMobile && { width: '100%', padding: 18 },
                                     isTablet && { width: '48.5%' },
                                 ]}
                             >
@@ -843,7 +891,7 @@ export default function InfoResiFlowScreen() {
                     </Text>
                     <TouchableOpacity
                         style={styles.masterFooterLink}
-                        onPress={() => router.push('/(empresa)/ControlResidencial' as any)}
+                        onPress={() => router.push('/(empresa)/MasterDashboard' as any)}
                     >
                         <Feather name="shield" size={12} color="#64748B" />
                         <Text style={styles.masterFooterTxt}>Acceso Consola Master</Text>
@@ -924,7 +972,7 @@ export default function InfoResiFlowScreen() {
                                     />
 
                                     <View style={[styles.row2, isMobile && { flexDirection: 'column', gap: 0 }]}>
-                                        <View style={{ flex: 1.4 }}>
+                                        <View style={isMobile ? { width: '100%' } : { flex: 1.4 }}>
                                             <Text style={styles.label}>Torres / Bloques</Text>
                                             <TextInput
                                                 style={styles.input}
@@ -934,8 +982,10 @@ export default function InfoResiFlowScreen() {
                                                 onChangeText={setRBloques}
                                             />
                                         </View>
-                                        <View style={{ flex: 0.8 }}>
-                                            <Text style={styles.label}>Unidades</Text>
+                                        <View style={isMobile ? { width: '100%' } : { flex: 0.8 }}>
+                                            <Text style={styles.label}>
+                                                Unidades{planSeleccionado ? ` (máx. ${planSeleccionado.maxUnidades})` : ''}
+                                            </Text>
                                             <TextInput
                                                 style={styles.input}
                                                 keyboardType="numeric"
@@ -966,7 +1016,7 @@ export default function InfoResiFlowScreen() {
 
                                     <Text style={styles.modalSec}>2. Tu Cuenta de Administrador</Text>
                                     <View style={[styles.row2, isMobile && { flexDirection: 'column', gap: 0 }]}>
-                                        <View style={{ flex: 1 }}>
+                                        <View style={isMobile ? { width: '100%' } : { flex: 1 }}>
                                             <Text style={styles.label}>Tu Nombre Completo *</Text>
                                             <TextInput
                                                 style={styles.input}
@@ -976,7 +1026,7 @@ export default function InfoResiFlowScreen() {
                                                 onChangeText={setRAdminNombre}
                                             />
                                         </View>
-                                        <View style={{ flex: 1 }}>
+                                        <View style={isMobile ? { width: '100%' } : { flex: 1 }}>
                                             <Text style={styles.label}>Teléfono / WhatsApp</Text>
                                             <TextInput
                                                 style={styles.input}
@@ -1001,7 +1051,7 @@ export default function InfoResiFlowScreen() {
                                     />
 
                                     <View style={[styles.row2, isMobile && { flexDirection: 'column', gap: 0 }]}>
-                                        <View style={{ flex: 1 }}>
+                                        <View style={isMobile ? { width: '100%' } : { flex: 1 }}>
                                             <Text style={styles.label}>Usuario de Acceso *</Text>
                                             <TextInput
                                                 style={styles.input}
@@ -1012,7 +1062,7 @@ export default function InfoResiFlowScreen() {
                                                 onChangeText={setRAdminUser}
                                             />
                                         </View>
-                                        <View style={{ flex: 1 }}>
+                                        <View style={isMobile ? { width: '100%' } : { flex: 1 }}>
                                             <Text style={styles.label}>Contraseña *</Text>
                                             <TextInput
                                                 style={styles.input}
@@ -1245,21 +1295,26 @@ const styles = StyleSheet.create({
         gap: 12,
     },
     metricCard: {
-        flex: 1,
-        minWidth: 170,
         borderWidth: 1,
         borderRadius: 16,
         paddingVertical: 18,
         paddingHorizontal: 14,
         alignItems: 'center',
+        justifyContent: 'center',
+    },
+    metricCardDesktop: {
+        flex: 1,
+        minWidth: 170,
     },
     metricCardMobile: {
-        flex: 0,
-        minWidth: 0,
-        width: '48%',
-        paddingVertical: 14,
+        flexGrow: 1,
+        flexShrink: 1,
+        flexBasis: '45%',
+        paddingVertical: 16,
+        paddingHorizontal: 10,
     },
-    metricValue: { fontSize: 23, fontWeight: '900', marginBottom: 3 },
+    metricValue: { fontSize: 23, fontWeight: '900', marginBottom: 3, textAlign: 'center' },
+    metricValueMobile: { fontSize: 20 },
     metricLabel: { color: '#475569', fontSize: 12.5, fontWeight: '700', textAlign: 'center' },
 
     // Secciones
@@ -1419,7 +1474,6 @@ const styles = StyleSheet.create({
     retryBtnTxt: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
     plansGrid: { flexDirection: 'row', gap: 18, alignItems: 'stretch' },
     planCard: {
-        flex: 1,
         backgroundColor: '#FFFFFF',
         borderWidth: 1,
         borderColor: '#E2E8F0',
@@ -1450,7 +1504,7 @@ const styles = StyleSheet.create({
     planPeriod: { color: '#64748B', fontSize: 14, fontWeight: '700' },
     planDesc: { color: '#475569', fontSize: 13.5, lineHeight: 20 },
     planDivider: { height: 1, backgroundColor: '#E2E8F0', marginVertical: 18 },
-    planBenefits: { gap: 11, flex: 1, marginBottom: 24 },
+    planBenefits: { gap: 11, marginBottom: 24 },
     planBenefitText: { color: '#1E293B', fontSize: 13.5, lineHeight: 19, flex: 1 },
     planBtn: {
         height: 46,
