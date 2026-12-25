@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, {useState, useEffect, useRef} from 'react';
 import {
     View,
     Text,
@@ -635,6 +635,7 @@ export default function LoginScreen() {
     const [recordarSesion, setRecordarSesion] = useState(true);
     const [errorMsg, setErrorMsg] = useState('');
     const [isLoadingAuth, setIsLoadingAuth] = useState(false);
+    const passwordInputRef = useRef<TextInput>(null);
 
     useEffect(() => {
         let isMounted = true;
@@ -1005,6 +1006,9 @@ export default function LoginScreen() {
                                         placeholder="Ej: Juancho"
                                         placeholderTextColor={colors.subText}
                                         autoCapitalize="none"
+                                        returnKeyType="next"
+                                        submitBehavior="submit"
+                                        onSubmitEditing={() => passwordInputRef.current?.focus()}
                                         value={usuarioInput}
                                         onChangeText={setUsuarioInput}
                                     />
@@ -1026,12 +1030,17 @@ export default function LoginScreen() {
                                         style={styles.inputIcon}
                                     />
                                     <TextInput
+                                        ref={passwordInputRef}
                                         style={[styles.input, { color: colors.text }]}
                                         placeholder="••••••••"
                                         placeholderTextColor={colors.subText}
                                         secureTextEntry={!showPassword}
                                         value={password}
                                         onChangeText={setPassword}
+                                        returnKeyType="go"
+                                        onSubmitEditing={() => {
+                                            if (!isLoadingAuth) void handleLogin();
+                                        }}
                                     />
                                     <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
                                         <Feather

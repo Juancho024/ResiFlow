@@ -294,7 +294,7 @@ export default function AdminDashboard() {
                         ResiAlert.toast('Métricas sincronizadas en tiempo real', 'INFO');
                     }}
                 >
-                    <Text style={[styles.softBlueBtnText, { color: colors.primary }]}>↻ Sincronizar Ahora</Text>
+                    <Text style={[styles.softBlueBtnText, { color: colors.primary }]}>↻ Actualizar</Text>
                 </TouchableOpacity>
             </View>
 
